@@ -1,0 +1,167 @@
+import torch
+
+from my_lib.gp import calculate_entropy
+
+
+def compute_predictive_variance_ws(features_train, test_feature, obs_noise, return_cholesky=False):
+    """
+    Compute the predictive variance at a test point using linear kernel (weight-space formulation).
+    
+    Args:
+        features_train: torch.Tensor of shape (N, D) - training data, or None for prior only
+        test_feature: torch.Tensor of shape (D,) - test point
+        obs_noise: observation noise variance
+        return_cholesky: whether to return the Cholesky factor of the covariance matrix
+
+    Returns:
+        predictive variance : torch.Tensor of shape (1,)
+        Cholesky factor : torch.Tensor of shape (D, D) (if return_cholesky=True)
+    """
+    # Handle the case where x_train is None (prior only)
+    if features_train is None:
+        # Precision matrix is just identity, so S_N = I
+        # a = S_N^{-1} * x_test = I^{-1} * x_test = x_test
+        # result = x_test @ a = x_test @ x_test = ||x_test||^2
+        result = torch.norm(test_feature)**2
+        if return_cholesky:
+            # Identity matrix for Cholesky factor
+            L = torch.eye(len(test_feature), dtype=test_feature.dtype, device=test_feature.device)
+            return result, L
+        else:
+            return result
+
+    n_features = features_train.shape[1]
+
+    # 2. Form S_N efficiently:  S_N = I_d + x_train_scaledᵀ x_train_scaled
+    #    Compute the matrix multiplication directly
+    S = torch.eye(n_features, dtype=features_train.dtype, device=features_train.device) + (1./obs_noise) * features_train.T @ features_train
+
+    # 3. Cholesky factorisation
+    L, _ = torch.linalg.cholesky_ex(S, upper=False, check_errors=True)
+
+    # a  = S_N^{-1} x_*   (d-vector)
+    a = torch.cholesky_solve(test_feature.unsqueeze(-1), L, upper=False).squeeze(-1)
+
+    if return_cholesky:
+        return torch.dot(test_feature, a), L
+    else:
+        return torch.dot(test_feature, a)
+
+
+def tda_mi_obj1_ws(x_train, x_test, indices_train_subset, obs_noise):
+    '''
+    Weight-space implementation of linear kernel; use when D << N
+    Args:
+        x_train: torch.Tensor of shape (N, D)
+        x_test: torch.Tensor of shape (D,)
+        indices_train_subset: list of indices of length M
+        obs_noise: observation noise variance
+    '''
+    f_test_prior_var = torch.norm(x_test)**2
+    
+    x_train_subset = x_train[indices_train_subset]
+    f_test_post_var = compute_predictive_variance_ws(x_train_subset, x_test, obs_noise)
+
+    f_test_prior_entropy = calculate_entropy(f_test_prior_var)
+    f_test_post_entropy = calculate_entropy(f_test_post_var)
+
+    return -f_test_post_entropy + f_test_prior_entropy
+
+
+def tda_mi_obj2_ws(x_train, x_test, indices_train_subset, obs_noise):
+    '''
+    Weight-space implementation of linear kernel; use when D << N
+    Not most efficient implementation since does two "solves" whereas possible to re-use the first solve on full data
+    Args:
+        x_train: torch.Tensor of shape (N, D)
+        x_test: torch.Tensor of shape (D,)
+        indices_train_subset: list of indices of length M
+        obs_noise: observation noise variance
+    '''
+    f_test_post_all_var = compute_predictive_variance_ws(x_train, x_test, obs_noise)
+    f_test_post_all_entropy = calculate_entropy(f_test_post_all_var)
+
+    if len(indices_train_subset) == len(x_train):
+        # If all points are in the subset, then the "rest" is just the prior
+        f_test_post_cov_rest = torch.norm(x_test)**2
+    else:
+        all_indices = torch.arange(x_train.shape[0], dtype=torch.long, device=x_train.device)
+        mask = ~torch.isin(all_indices, torch.tensor(indices_train_subset, dtype=torch.long, device=x_train.device))
+        indices_train_rest = all_indices[mask]
+        x_train_rest = x_train[indices_train_rest]
+        f_test_post_cov_rest = compute_predictive_variance_ws(x_train_rest, x_test, obs_noise)
+    f_test_post_entropy_rest = calculate_entropy(f_test_post_cov_rest)
+        
+    return -f_test_post_all_entropy + f_test_post_entropy_rest
+
+
+def greedy_optimize_obj1_ws(features_train, test_feature, subset_size, obs_noise, var_approx=False):
+    '''
+    This does greedy optimization of Criteria 1:
+        argmax{Crit_1} = argmin{Var(f_test | x_train_subset U {x_i})}
+    The conditioning on the additional train point is efficiently implemented using Sherman-Morrison formula.
+    If var_approx=True, then the linear-response variance correction is used.
+    '''
+    greedy_subset_indices = []
+
+    for k in range(1, subset_size+1):
+        if k == 1:
+            x_train_subset = None
+            remaining_indices = torch.arange(features_train.shape[0], device=features_train.device)
+        else:
+            x_train_subset = features_train[greedy_subset_indices]
+            remaining_indices = torch.tensor([i for i in range(features_train.shape[0]) if i not in greedy_subset_indices], 
+                                           device=features_train.device, dtype=torch.long)
+
+        f_test_var, L = compute_predictive_variance_ws(x_train_subset, test_feature, obs_noise, return_cholesky=True)
+
+        # Solve for all train points: A = S^{-1} @ x_train.T
+        A = torch.cholesky_solve(features_train[remaining_indices].T, L, upper=False)
+        f_train_rest_var = torch.einsum('ij,ji->i', features_train[remaining_indices], A)
+        f_train_rest_test_cov = torch.einsum('i,ij->j', test_feature, A)
+
+        # expression for AOI predictive variance from single Cholesky solve
+        if var_approx:
+            f_test_var_aoi = f_test_var - f_train_rest_test_cov**2 / obs_noise
+        else:
+            f_test_var_aoi = f_test_var - f_train_rest_test_cov**2 / (f_train_rest_var + obs_noise)
+
+        # Find index of train point that minimises f_test_var_aoi
+        min_idx_in_rest = torch.argmin(f_test_var_aoi)
+        # Map back to original x_train index space
+        min_idx_in_original = remaining_indices[min_idx_in_rest]
+        greedy_subset_indices.append(min_idx_in_original.item())
+
+    return greedy_subset_indices
+
+
+def greedy_optimize_obj2_ws(features_train, test_feature, subset_size, obs_noise):
+    '''
+    This does greedy optimization of Criteria 2:
+        argmax{Crit_2} = argmax{Var(f_test | x_train_rest \ {x_i})}
+    The downdate by the removed train point is efficiently implemented using Sherman-Morrison formula.
+    '''
+    greedy_subset_indices = []
+
+    for k in range(1, subset_size+1):
+        if k == 1:
+            remaining_indices = torch.arange(features_train.shape[0], device=features_train.device)
+        else:
+            remaining_indices = torch.tensor([i for i in range(features_train.shape[0]) if i not in greedy_subset_indices], 
+                                           device=features_train.device, dtype=torch.long)
+            
+        f_test_var, L = compute_predictive_variance_ws(features_train[remaining_indices], test_feature, obs_noise, return_cholesky=True)
+
+        A = torch.cholesky_solve(features_train[remaining_indices].T, L, upper=False)
+        f_i_var = torch.einsum('ij,ji->i', features_train[remaining_indices], A)
+        f_i_test_cov = torch.einsum('i,ij->j', test_feature, A)
+
+        f_test_var_loo = f_test_var + f_i_test_cov**2 / (obs_noise - f_i_var)
+
+        # Find index of train point that maximises f_test_var_loo
+        max_idx_in_rest = torch.argmax(f_test_var_loo)
+        # Map back to original x_train index space
+        max_idx_in_original = remaining_indices[max_idx_in_rest]
+        greedy_subset_indices.append(max_idx_in_original.item())
+
+    return greedy_subset_indices

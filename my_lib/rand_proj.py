@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# NB: could improve this with mixed precision techniques / torch.amp
+
 """Random‑projection features of model Jacobians (multivariate outputs).
 
 For every input *x*, we form the compressed feature tensor
@@ -27,14 +29,14 @@ construction cost; see discussion in the accompanying chat.
 import gc
 import math
 from collections import OrderedDict
-from typing import List, Tuple
+from typing import List, Tuple, Callable, Optional
 
 import torch
 from torch import nn
 from torch.func import functional_call, jvp, vmap
 from torch.utils.data import DataLoader
 
-__all__ = ["projected_jacobian_features"]
+__all__ = ["projected_jacobian_features", "multiclass_margin_transform", "sum_of_logits_transform"]
 
 # --------------------------------------------------------------------------- #
 #  Helpers
@@ -79,7 +81,8 @@ def projected_jacobian_features(
     chunk_size: int = 64,
     device: torch.device | str | None = None,
     seed: int = 0,
-    proj_dist: str = "gauss"
+    proj_dist: str = "gauss",
+    output_transform: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None
 ) -> torch.Tensor:
     """Compute random‑projection Jacobian features.
 
@@ -102,15 +105,21 @@ def projected_jacobian_features(
     P = sum(numel for _, numel, _ in param_meta)
 
     # Forward function over a *single* input (batch dim handled elsewhere)
-    def f_single(p, x_flat):  # → (C,)
-        return functional_call(model, p, (x_flat.unsqueeze(0),)).squeeze(0)
+    def f_single(p, x_flat, label=None):  # → (C,) or (1,) if transform applied
+        logits = functional_call(model, p, (x_flat.unsqueeze(0),)).squeeze(0)
+        if output_transform is not None:
+            if label is None:
+                raise ValueError("output_transform requires labels but none provided")
+            # Apply transform: (logits, label) -> scalar
+            return output_transform(logits, label).unsqueeze(0)
+        return logits
 
     scale = 1.0 / math.sqrt(embedding_dim)
 
     # ------------------------------------------------------------------ #
     #  Per‑batch feature computation
     # ------------------------------------------------------------------ #
-    def features_for_batch(x_batch: torch.Tensor) -> torch.Tensor:  # (B, C, K)
+    def features_for_batch(x_batch: torch.Tensor, y_batch: torch.Tensor = None) -> torch.Tensor:  # (B, C, K)
         B = x_batch.size(0)
         feats_chunks: List[torch.Tensor] = []
 
@@ -134,11 +143,21 @@ def projected_jacobian_features(
 
             # Inner vmap over projection columns
             def jvp_one_column(tangent_dict):
-                _, out = jvp(
-                    lambda p: vmap(lambda xi: f_single(p, xi))(x_batch),
-                    (params,),
-                    (tangent_dict,),
-                )  # out shape: (B,) if scalar else (B, C)
+                if output_transform is not None:
+                    if y_batch is None:
+                        raise ValueError("output_transform requires labels but y_batch is None")
+                    _, out = jvp(
+                        lambda p: vmap(lambda xi, yi: f_single(p, xi, yi))(x_batch, y_batch),
+                        (params,),
+                        (tangent_dict,),
+                    )
+                else:
+                    _, out = jvp(
+                        lambda p: vmap(lambda xi: f_single(p, xi))(x_batch),
+                        (params,),
+                        (tangent_dict,),
+                    )
+                # out shape: (B,) if scalar else (B, C)
                 return out
 
             inner_vmap = vmap(jvp_one_column)           # → (K_chunk, B) or (K_chunk, B, C)
@@ -161,15 +180,82 @@ def projected_jacobian_features(
     # ------------------------------------------------------------------ #
     dataset_feats: List[torch.Tensor] = []
 
-    for xb, _ in data_loader:
+    for xb, yb in data_loader:
         xb = xb.to(device)
-        batch_cpu = features_for_batch(xb)
+        if output_transform is not None:
+            yb = yb.to(device)
+            batch_cpu = features_for_batch(xb, yb)
+        else:
+            batch_cpu = features_for_batch(xb)
         dataset_feats.append(batch_cpu)
 
         del xb, batch_cpu
+        if output_transform is not None:
+            del yb
         torch.cuda.empty_cache()
         gc.collect()
 
     features = torch.cat(dataset_feats, dim=0).contiguous()  # (N, C, K)
     assert features.shape[2] == embedding_dim and features.device.type == "cpu"
     return features
+
+# --------------------------------------------------------------------------- #
+#  Output Transforms
+# --------------------------------------------------------------------------- #
+
+def multiclass_margin_transform(logits: torch.Tensor, label: torch.Tensor) -> torch.Tensor:
+    """
+    TRAK-style transform for multi-class classification.
+    
+    Computes the margin between the correct class logit and the log-sum-exp
+    of all other class logits. This is commonly used in attribution methods
+    to focus on the decision boundary for the predicted/true class.
+    
+    Args:
+        logits: Model logits for a single example, shape (num_classes,)
+        label: True class label for the example, scalar tensor
+        
+    Returns:
+        Scalar tensor representing the margin for this example
+    """
+    # Extract logit for the correct class using gather (vmap-friendly)
+    correct_class_logit = torch.gather(logits, 0, label.unsqueeze(0)).squeeze(0)  # scalar
+    
+    # Clone logits and set correct class logit to -inf to exclude from logsumexp
+    # This keeps the tensor dimensions the same while excluding the correct class
+    cloned_logits = logits.clone()
+    cloned_logits = cloned_logits.scatter(0, label.unsqueeze(0), torch.tensor(-torch.inf, device=logits.device, dtype=logits.dtype))
+    
+    # Compute log-sum-exp of all classes (correct class contributes 0 due to -inf)
+    logsumexp_others = torch.logsumexp(cloned_logits, dim=0)  # scalar
+    
+    # Compute margin: correct_class_logit - log(sum(exp(other_class_logits)))
+    margin = correct_class_logit - logsumexp_others  # scalar
+    
+    return margin
+
+
+def sum_of_logits_transform(logits: torch.Tensor, label: torch.Tensor) -> torch.Tensor:
+    """
+    Sum of logits transform scaled by square root of number of outputs.
+    
+    Computes the sum of all logits and scales by the square root of the number 
+    of output classes. This transform treats all logits equally without 
+    focusing on a specific class.
+    
+    Args:
+        logits: Model logits for a single example, shape (num_classes,)
+        label: True class label for the example (unused in this transform)
+        
+    Returns:
+        Scalar tensor representing the scaled sum of logits
+    """
+    # Sum all logits
+    logits_sum = torch.sum(logits)
+    
+    # Scale by square root of number of outputs (classes)
+    num_outputs = logits.shape[0]
+    scaling_factor = torch.sqrt(torch.tensor(num_outputs, device=logits.device, dtype=logits.dtype))
+    
+    # Return scaled sum
+    return logits_sum / scaling_factor

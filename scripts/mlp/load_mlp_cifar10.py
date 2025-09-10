@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import numpy as np
 
-from my_lib.nn import set_seed
+from my_lib.train_utils import set_seed
 from my_lib.gp import greedy_optimize_obj1, greedy_optimize_obj2, tda_mi_obj1, tda_mi_obj2
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'

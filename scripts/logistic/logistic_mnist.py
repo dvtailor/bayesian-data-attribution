@@ -23,7 +23,7 @@ import argparse
 # local imports
 from my_lib.logistic import fit_logistic_regression_and_get_misclassified_indices
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws, tda_mi_obj1_ws, tda_mi_obj2_ws
-from my_lib.nn import set_seed
+from my_lib.train_utils import set_seed
 
 
 def get_binary_mnist():

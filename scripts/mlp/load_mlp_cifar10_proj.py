@@ -13,7 +13,10 @@ import torch
 import torch.nn as nn
 import numpy as np
 
-from my_lib.nn import set_seed, MLP, create_binary_cifar10_dataloaders, convert_to_ntk
+from my_lib.models import MLP
+from my_lib.nn import convert_to_ntk
+from my_lib.train_utils import create_binary_cifar10_dataloaders
+from my_lib.train_utils import set_seed
 from my_lib.linear import greedy_optimize_obj1_ws
 from my_lib.gp import greedy_optimize_obj1, greedy_optimize_obj2, tda_mi_obj1, tda_mi_obj2
 from my_lib.rand_proj import projected_jacobian_features

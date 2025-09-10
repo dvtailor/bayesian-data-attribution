@@ -13,7 +13,9 @@ import torch
 import torch.nn as nn
 import numpy as np
 
-from my_lib.nn import convert_to_ntk, set_seed, MLP, create_binary_cifar10_dataloaders
+from my_lib.models import MLP
+from my_lib.nn import convert_to_ntk
+from my_lib.train_utils import set_seed, create_binary_cifar10_dataloaders
 from my_lib.ntk import empirical_ntk, empirical_ntk_diag
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'

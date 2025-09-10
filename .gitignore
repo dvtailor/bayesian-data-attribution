@@ -207,3 +207,5 @@ data/
 out/
 checkpoints/
 archive/
+*.png
+*.pth

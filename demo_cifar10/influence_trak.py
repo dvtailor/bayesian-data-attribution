@@ -27,6 +27,7 @@ from my_lib.trak_extensions import finalize_scores_noQ
 from my_lib.models import construct_rn9
 from my_lib.train_utils import create_cifar10_loaders
 
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Create FFCV dataloaders for TRAK
 batch_size = 128
@@ -34,7 +35,6 @@ loaders = create_cifar10_loaders(
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
     augmentation=False,  # No augmentation for TRAK
-    use_float16=False   # Use float32 for TRAK precision
 )
 
 loader_train = loaders['train']
@@ -43,7 +43,7 @@ loader_targets = loaders['test']
 # Load the model checkpoint
 ckpt_file = os.path.join(project_root, 'demo_cifar10', 'resnet9_cifar10.pth')
 ckpt = torch.load(ckpt_file, map_location='cpu')
-model = construct_rn9().to(memory_format=torch.channels_last).cuda()
+model = construct_rn9().to(memory_format=torch.channels_last).to(device)
 model.load_state_dict(ckpt)
 model = model.eval()
 
@@ -58,7 +58,10 @@ with torch.no_grad():
     
     for ims, labs in tqdm(loader_targets):
         # ims and labs are already on cuda from FFCV pipeline
-        with autocast('cuda'):
+        ims = ims.to(device, non_blocking=True)
+        labs = labs.to(device, non_blocking=True)
+
+        with autocast(device):
             out = model(ims)
             predictions = out.argmax(1)
             correct_mask = predictions.eq(labs)
@@ -94,7 +97,7 @@ traker = TRAKer(model=model,
                 task='image_classification',
                 save_dir=save_dir,
                 proj_dim=4096,
-                train_set_size=len(loader_train.indices),
+                train_set_size=len(loader_train.dataset),
                 use_half_precision=False,  # Use float32 precision
             )
 
@@ -102,8 +105,9 @@ traker = TRAKer(model=model,
 # Using the single trained model for featurization
 traker.load_checkpoint(model.state_dict(), model_id=0)
 for batch in tqdm(loader_train, desc="Computing TRAK features for train data"):
-    # FFCV already puts data on CUDA, but we need to ensure it's in the right format
     images, labels = batch
+    images = images.to(device, non_blocking=True)
+    labels = labels.to(device, non_blocking=True)
     batch = [images, labels]  # TRAK expects list format
     traker.featurize(batch=batch, num_samples=batch[0].shape[0])
 
@@ -114,11 +118,12 @@ traker.finalize_features()
 traker.start_scoring_checkpoint(exp_name='quickstart',
                                 checkpoint=model.state_dict(),
                                 model_id=0,
-                                num_targets=len(loader_targets.indices))
+                                num_targets=len(loader_targets.dataset))
 
 for batch in tqdm(loader_targets, desc="Computing TRAK scores for targets"):
-    # FFCV already puts data on CUDA, but we need to ensure it's in the right format
     images, labels = batch
+    images = images.to(device, non_blocking=True)
+    labels = labels.to(device, non_blocking=True)
     batch = [images, labels]  # TRAK expects list format
     traker.score(batch=batch, num_samples=batch[0].shape[0])
 
@@ -198,7 +203,7 @@ def plot_highest_residuals(residuals, grid_shape=(3, 5)):
     return fig
 
 
-plots_dir = os.path.join(Path(__file__).parent, 'plots')
+plots_dir = os.path.join(Path(__file__).parent, 'plots_trak')
 os.makedirs(plots_dir, exist_ok=True)
 
 # Generate plots using the helper function

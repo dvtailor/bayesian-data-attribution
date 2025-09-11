@@ -10,19 +10,6 @@ from torch.amp import GradScaler, autocast
 from torch.nn import CrossEntropyLoss
 from torch.optim import SGD, lr_scheduler
 from tqdm import tqdm
-from ffcv.fields import IntField, RGBImageField
-from ffcv.fields.decoders import IntDecoder, SimpleRGBImageDecoder
-from ffcv.loader import Loader, OrderOption
-from ffcv.pipeline.operation import Operation
-from ffcv.transforms import RandomHorizontalFlip, Cutout, \
-    RandomTranslate, Convert, ToDevice, ToTensor, ToTorchImage
-from ffcv.transforms.common import Squeeze
-from ffcv.writer import DatasetWriter
-
-
-# Note that statistics are wrt to uint8 range, [0,255].
-CIFAR_MEAN = [125.307, 122.961, 113.8575]
-CIFAR_STD = [51.5865, 50.847, 51.255]
 
 
 def set_seed(seed):
@@ -34,111 +21,91 @@ def set_seed(seed):
         torch.cuda.manual_seed_all(seed)
 
 
-def prepare_cifar_data(data_path):
-    """Download CIFAR-10 datasets and convert to FFCV format."""
-    datasets = {
-        'train': torchvision.datasets.CIFAR10(data_path, train=True, download=True),
-        'test': torchvision.datasets.CIFAR10(data_path, train=False, download=True)
-    }
-
-    for (name, ds) in datasets.items():
-        writer = DatasetWriter(os.path.join(data_path, f'cifar_{name}.beton'), {
-            'image': RGBImageField(),
-            'label': IntField()
-        })
-        writer.from_indexed_dataset(ds)
-
-
-# Adapted from https://github.com/vasusingla/simple-data-attribution/blob/d2016b47c6338deb28eb680d6862744bb2da9928/train_utils.py#L82
-# NB: has an arg `eval_idx` which when set creates a test loader with the single test example (unlikely to need this)
-def create_cifar10_loaders(data_path, batch_size=512, num_workers=None, augmentation=True, use_float16=True, train_examples_remove=None, eval_idx=None):
+def create_cifar10_loaders(data_path, batch_size=512, num_workers=None, augmentation=True, train_examples_remove=None, eval_idx=None):
     """
-    Create FFCV data loaders for CIFAR-10 training and test sets.
-    
+    Torchvision CIFAR-10 loaders (no FFCV).
+
     Args:
-        data_path (str): Path to the directory containing the .beton files
-        batch_size (int): Batch size for the loaders (default: 512)
-        num_workers (int): Number of worker processes (default: None, uses heuristic)
-        augmentation (bool): Whether to use data augmentation for training (default: True)
-        use_float16 (bool): Whether to use float16 precision instead of float32 (default: True)
-        train_examples_remove (list): List of training example indices to remove from training set (default: None)
-        eval_idx (int): If provided, restrict the test loader to this single test index and
-            use a batch size of 1 for the test loader.
-    
-    Returns:
-        dict: Dictionary containing 'train' and 'test' loaders
-    """
-    # Set num_workers based on system capabilities if not specified
-    if num_workers is None:
-        num_workers = min(4, os.cpu_count())  # Safe default that avoids overhead
-    
-    loaders = {}
-    
-    for name in ['train', 'test']:
-        label_pipeline: List[Operation] = [IntDecoder(), ToTensor(), ToDevice(torch.device('cuda:0'))]
-        if name == 'train':
-            label_pipeline.extend([Squeeze()])
-        else:
-            if eval_idx is not None:
-                label_pipeline.extend([Squeeze(0)])
-            else:
-                label_pipeline.extend([Squeeze()])
-        image_pipeline: List[Operation] = [SimpleRGBImageDecoder()]
+        data_path (str): Directory where CIFAR-10 will be downloaded/cached.
+        batch_size (int): Batch size for train/test.
+        num_workers (int or None): Dataloader workers. If None, uses a safe default.
+        augmentation (bool): If True, apply standard CIFAR-10 train-time aug. and use shuffle/drop_last for train.
+        train_examples_remove (list or None): List of train indices to remove from training.
+        eval_idx (int or None): If set, restrict test loader to this single test index and use batch_size=1.
 
-        # Add image transforms and normalization
-        if name == 'train' and augmentation:
-            image_pipeline.extend([
-                RandomHorizontalFlip(),
-                RandomTranslate(padding=2),
-                Cutout(8, tuple(map(int, CIFAR_MEAN))), # Note Cutout is done before normalization.
-            ])
-        image_pipeline.extend([
-            ToTensor(),
-            ToDevice(torch.device('cuda:0'), non_blocking=True),
-            ToTorchImage(),
-            Convert(torch.float16 if use_float16 else torch.float32),
-            torchvision.transforms.Normalize(CIFAR_MEAN, CIFAR_STD),
+    Returns:
+        dict: {"train": DataLoader, "test": DataLoader}
+    """
+    if num_workers is None:
+        num_workers = min(4, os.cpu_count() or 1)  # safe default
+
+    normalize = transforms.Normalize((0.4914, 0.4822, 0.4465),
+                                    (0.2023, 0.1994, 0.2010))
+
+    # Train transforms
+    if augmentation:
+        train_tfms = transforms.Compose([
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomAffine(0),
+            transforms.ToTensor(),
+            normalize,
+        ])
+    else:
+        train_tfms = transforms.Compose([
+            transforms.ToTensor(),
+            normalize,
         ])
 
-        # Determine order and drop_last based on augmentation setting
-        if augmentation:
-            # Original training behavior: train=random, test=sequential
-            order = OrderOption.RANDOM if name == 'train' else OrderOption.SEQUENTIAL
-            drop_last = (name == 'train')
-        else:
-            # TRAK behavior: both sequential, no dropping
-            order = OrderOption.SEQUENTIAL
-            drop_last = False
+    # Test transforms (no aug)
+    test_tfms = transforms.Compose([
+        transforms.ToTensor(),
+        normalize,
+    ])
 
-        # Determine indices for the loader
-        indices = None
-        if name == 'train' and train_examples_remove is not None:
-            # For CIFAR-10 training set, there are 50,000 examples
-            total_train_examples = 50000
-            all_indices = set(range(total_train_examples))
-            remove_indices = set(train_examples_remove)
-            indices = list(all_indices - remove_indices)
-            indices.sort()  # Keep indices sorted for deterministic behavior
+    # Datasets
+    train_ds = torchvision.datasets.CIFAR10(root=data_path, train=True, download=True, transform=train_tfms)
+    test_ds  = torchvision.datasets.CIFAR10(root=data_path, train=False, download=True, transform=test_tfms)
 
-        # If evaluating a single test example, restrict indices and use batch size 1 for test
-        if name == 'test' and eval_idx is not None:
-            indices = [int(eval_idx)]
-        current_batch_size = 1 if (name == 'test' and eval_idx is not None) else batch_size
+    # Remove specified training examples (Subset over keep-indices)
+    if train_examples_remove is not None and len(train_examples_remove) > 0:
+        total = len(train_ds)  # 50,000 for CIFAR-10 train
+        remove_set = set(int(i) for i in train_examples_remove)
+        keep_idx = sorted(i for i in range(total) if i not in remove_set)
+        train_ds = Subset(train_ds, keep_idx)
 
-        # Create loaders
-        loaders[name] = Loader(os.path.join(data_path, f'cifar_{name}.beton'),
-                                batch_size=current_batch_size,
-                                num_workers=num_workers,
-                                order=order,
-                                drop_last=drop_last,
-                                indices=indices,
-                                pipelines={'image': image_pipeline,
-                                           'label': label_pipeline})
-    
+    # If evaluating a single test example, restrict and use batch size 1
+    if eval_idx is not None:
+        test_ds = Subset(test_ds, [int(eval_idx)])
+        test_bs = 1
+    else:
+        test_bs = batch_size
+
+    # Match your loader ordering/drop_last semantics:
+    # - augmentation=True  -> train shuffled + drop_last, test sequential
+    # - augmentation=False -> both sequential, no dropping
+    shuffle_train = bool(augmentation)
+    drop_last_train = bool(augmentation)
+    shuffle_test = False
+    drop_last_test = False
+
+    persistent = (num_workers or 0) > 0
+
+    loaders = {
+        "train": DataLoader(
+            train_ds, batch_size=batch_size, shuffle=shuffle_train,
+            num_workers=num_workers, pin_memory=True,
+            persistent_workers=persistent, drop_last=drop_last_train
+        ),
+        "test": DataLoader(
+            test_ds, batch_size=test_bs, shuffle=shuffle_test,
+            num_workers=num_workers, pin_memory=True,
+            persistent_workers=persistent, drop_last=drop_last_test
+        ),
+    }
     return loaders
 
 
-def train(model, loaders, epochs=24):
+def train(model, loaders, epochs=24, device='cuda'):
     """
     Trains a resnet9; configuration taken from FFCV CIFAR-10 demonstration
     https://docs.ffcv.io/ffcv_examples/cifar10.html
@@ -151,6 +118,7 @@ def train(model, loaders, epochs=24):
     Returns:
         model: The trained model (modified in-place)
     """
+    model.to(device)
     opt = SGD(model.parameters(), lr=.5, momentum=0.9, weight_decay=5e-4)
     iters_per_epoch = len(loaders['train'])
     lr_schedule = np.interp(np.arange((epochs+1) * iters_per_epoch),
@@ -161,10 +129,14 @@ def train(model, loaders, epochs=24):
     # change from FFCV CIFAR-10 demonstration code (label_smoothing=0.1) only [Singla et al, 2023] does this
     loss_fn = CrossEntropyLoss(label_smoothing=0.) 
 
-    for ep in range(epochs):
+    model.train()
+    for _ in range(epochs):
         for ims, labs in tqdm(loaders['train']):
+            ims = ims.to(device, non_blocking=True)
+            labs = labs.to(device, non_blocking=True)
+
             opt.zero_grad(set_to_none=True)
-            with autocast('cuda'):
+            with autocast(device):
                 out = model(ims)
                 loss = loss_fn(out, labs)
 

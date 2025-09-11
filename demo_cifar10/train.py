@@ -14,12 +14,14 @@ from tqdm import tqdm
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders, train, prepare_cifar_data
+from my_lib.train_utils import set_seed, create_cifar10_loaders, train
+
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+set_seed(0)
 
 # Start timing
 start_time = time.time()
-
-# prepare_cifar_data(os.path.join(project_root, 'data'))  # Uncomment to create .beton files
 
 # Create data loaders using helper function
 loaders = create_cifar10_loaders(
@@ -28,7 +30,7 @@ loaders = create_cifar10_loaders(
 )
 
 model = construct_rn9()
-model = model.to(memory_format=torch.channels_last).cuda()
+model = model.to(memory_format=torch.channels_last).to(device)
 
 # Train the model using the helper function
 model = train(model, loaders, epochs=24)
@@ -37,7 +39,10 @@ model.eval()
 with torch.no_grad():
     total_correct, total_num = 0., 0.
     for ims, labs in tqdm(loaders['test']):
-        with autocast('cuda'):
+        ims = ims.to(device, non_blocking=True)
+        labs = labs.to(device, non_blocking=True)
+
+        with autocast(device):
             out = model(ims)
             total_correct += out.argmax(1).eq(labs).sum().cpu().item()
             total_num += ims.shape[0]

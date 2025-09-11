@@ -26,6 +26,8 @@ from my_lib.train_utils import set_seed
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
 
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
 
 def compute_test_gradients_without_finalization(traker, batch, inds=None, num_samples=None):
     """
@@ -69,10 +71,10 @@ def compute_test_gradients_without_finalization(traker, batch, inds=None, num_sa
 # Configuration parameters
 embedding_dim = 4096  # proj_dim for TRAK (uses rademacher projections by default)
 # obs_noise = 1e-4 # necessary to avoid cholesky issues; Used for margin squashing (1e-6 OK for sum-of-logits) # TODO
-obs_noise = 1e-6
+obs_noise = 1e-3
 subset_size = 5  # Number of attributed train examples to show
 seed = 0
-override_results = True # If True, recompute all intermediate results; if False, use existing results # TODO
+override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
 
 # Set global seed
 set_seed(seed)
@@ -83,7 +85,6 @@ loaders = create_cifar10_loaders(
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
     augmentation=False,  # No augmentation for info-gain computation
-    use_float16=False   # Use float32 for precision
 )
 
 loader_train = loaders['train']
@@ -92,10 +93,10 @@ loader_test = loaders['test']
 # Load the model checkpoint
 ckpt_file = os.path.join(project_root, 'demo_cifar10', 'resnet9_cifar10.pth')
 ckpt = torch.load(ckpt_file, map_location='cpu')
-model = construct_rn9().to(memory_format=torch.channels_last).cuda()
+model = construct_rn9().to(memory_format=torch.channels_last).to(device)
 model.load_state_dict(ckpt)
 #### NTK Parameterization #####
-model = convert_to_ntk(model, std_w=1.0, std_b=1.0) # TODO
+# model = convert_to_ntk(model, std_w=1.0, std_b=1.0) # TODO
 ###############################
 model = model.eval()
 
@@ -125,7 +126,10 @@ with torch.no_grad():
     
     for ims, labs in tqdm(loader_test):
         # ims and labs are already on cuda from FFCV pipeline
-        with autocast('cuda'):
+        ims = ims.to(device, non_blocking=True)
+        labs = labs.to(device, non_blocking=True)
+
+        with autocast(device):
             out = model(ims)
             predictions = out.argmax(1)
             correct_mask = predictions.eq(labs)
@@ -156,7 +160,7 @@ traker = TRAKer(model=model,
                 # task=SumOfLogitsModelOutput(),
                 save_dir=save_dir,
                 proj_dim=embedding_dim,
-                train_set_size=len(loader_train.indices),
+                train_set_size=len(loader_train.dataset),
                 use_half_precision=False,  # Use float32 precision
             )
 
@@ -168,8 +172,9 @@ traker.load_checkpoint(model.state_dict(), model_id=0)
 
 if override_results:
     for batch in tqdm(loader_train, desc="Computing TRAK features for train data"):
-        # FFCV already puts data on CUDA, but we need to ensure it's in the right format
         images, labels = batch
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
         batch = [images, labels]  # TRAK expects list format
         traker.featurize(batch=batch, num_samples=batch[0].shape[0])
 
@@ -192,19 +197,20 @@ start_time_test = time.time()
 traker.start_scoring_checkpoint(exp_name='trak',
                                 checkpoint=model.state_dict(),
                                 model_id=0,
-                                num_targets=len(loader_test.indices))
+                                num_targets=len(loader_test.dataset))
 
 if override_results:
     for batch in tqdm(loader_test, desc="Computing TRAK scores for test data"):
-        # FFCV already puts data on CUDA, but we need to ensure it's in the right format
         images, labels = batch
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
         batch = [images, labels]  # TRAK expects list format
         # traker.score(batch=batch, num_samples=batch[0].shape[0])
         compute_test_gradients_without_finalization(traker, batch=batch, num_samples=batch[0].shape[0])
 
 # Load test features from TRAK's saved files
-traker.saver.load_current_store(0, 'trak', len(loader_test.indices))  # model_id=0, exp_name, num_targets
-features_test = torch.as_tensor(traker.saver.current_store["trak_grads"], device='cuda').float()
+traker.saver.load_current_store(0, 'trak', len(loader_test.dataset))  # model_id=0, exp_name, num_targets
+features_test = torch.as_tensor(traker.saver.current_store["trak_grads"], device=device).float()
 
 end_time_test = time.time()
 print(f"Test features computation completed in {end_time_test - start_time_test:.2f} seconds")

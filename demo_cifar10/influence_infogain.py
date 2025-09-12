@@ -1,4 +1,7 @@
 import os
+os.environ.setdefault("PYTHONHASHSEED", "0")
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 import shutil
 from pathlib import Path
 import sys
@@ -20,9 +23,8 @@ if project_root not in sys.path:
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders
+from my_lib.train_utils import create_cifar10_loaders, set_seed
 from my_lib.trak_extensions import SumOfLogitsModelOutput
-from my_lib.train_utils import set_seed
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
 
@@ -74,17 +76,19 @@ embedding_dim = 4096  # proj_dim for TRAK (uses rademacher projections by defaul
 obs_noise = 1e-3
 subset_size = 5  # Number of attributed train examples to show
 seed = 0
-override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
+override_results = True # If True, recompute all intermediate results; if False, use existing results # TODO
 
 # Set global seed
-set_seed(seed)
+set_seed(seed, deterministic=True)
 
 # Create FFCV dataloaders for info-gain
 batch_size = 128
 loaders = create_cifar10_loaders(
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
-    augmentation=False,  # No augmentation for info-gain computation
+    augment=False,  # No augmentation for info-gain computation
+    drop_last_train=False,
+    shuffle_train=False
 )
 
 loader_train = loaders['train']

@@ -1,4 +1,7 @@
 import os
+os.environ.setdefault("PYTHONHASHSEED", "0")
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 import shutil
 from pathlib import Path
 import sys
@@ -23,18 +26,25 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # local imports
-from my_lib.trak_extensions import finalize_scores_noQ
+from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders
+from my_lib.train_utils import create_cifar10_loaders, set_seed
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+seed = 0
+set_seed(seed, deterministic=True)
+
+proj_dim = 20480 # 4096
 
 # Create FFCV dataloaders for TRAK
 batch_size = 128
 loaders = create_cifar10_loaders(
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
-    augmentation=False,  # No augmentation for TRAK
+    augment=False,  # No augmentation for TRAK
+    drop_last_train=False,
+    shuffle_train=False
 )
 
 loader_train = loaders['train']
@@ -96,9 +106,10 @@ else:
 traker = TRAKer(model=model,
                 task='image_classification',
                 save_dir=save_dir,
-                proj_dim=4096,
+                proj_dim=proj_dim,
                 train_set_size=len(loader_train.dataset),
                 use_half_precision=False,  # Use float32 precision
+                score_computer=CpuInvScoreComputer,
             )
 
 # Compute TRAK features for train data

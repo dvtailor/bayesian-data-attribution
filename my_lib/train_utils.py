@@ -1,111 +1,202 @@
-from typing import List
+from typing import Iterable, List, Optional, Sequence, Tuple, Dict
 import os
 import random
 import numpy as np
 import torch
 import torchvision
 import torchvision.transforms as transforms
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Subset, Dataset, Sampler
 from torch.amp import GradScaler, autocast
 from torch.nn import CrossEntropyLoss
 from torch.optim import SGD, lr_scheduler
 from tqdm import tqdm
 
 
-def set_seed(seed):
+CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
+CIFAR10_STD  = (0.2023, 0.1994, 0.2010)
+
+
+def set_seed(seed, deterministic=False):
+    os.environ["PYTHONHASHSEED"] = str(seed)
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
+        # Keep TF32 consistent across runs
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+    
+    if deterministic:
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+        torch.use_deterministic_algorithms(True, warn_only=True)
 
 
-def create_cifar10_loaders(data_path, batch_size=512, num_workers=None, augmentation=True, train_examples_remove=None, eval_idx=None):
+def _seed_worker(worker_id: int) -> None:
     """
-    Torchvision CIFAR-10 loaders (no FFCV).
-
-    Args:
-        data_path (str): Directory where CIFAR-10 will be downloaded/cached.
-        batch_size (int): Batch size for train/test.
-        num_workers (int or None): Dataloader workers. If None, uses a safe default.
-        augmentation (bool): If True, apply standard CIFAR-10 train-time aug. and use shuffle/drop_last for train.
-        train_examples_remove (list or None): List of train indices to remove from training.
-        eval_idx (int or None): If set, restrict test loader to this single test index and use batch_size=1.
-
-    Returns:
-        dict: {"train": DataLoader, "test": DataLoader}
+    Ensures each DataLoader worker has a repeatable RNG stream derived from the main seed.
     """
+    worker_seed = torch.initial_seed() % 2**32
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
+def dataloader_rng(seed: int) -> torch.Generator:
+    g = torch.Generator()
+    g.manual_seed(seed)
+    return g
+
+
+# ===================================
+# 1) Stable per-epoch shuffling order
+# ===================================
+
+class EpochPermutationSampler(Sampler[int]):
+    """
+    Reuses a fixed table of per-epoch permutations computed from a base RNG.
+    If 'remove_set' is provided, indices are filtered out on-the-fly, preserving
+    the relative order of kept samples. This keeps training order stable even when
+    ablations remove datapoints.
+
+    Use: create once for the whole run, and call .set_epoch(epoch) before each epoch.
+    """
+    def __init__(
+        self,
+        num_samples: int,
+        num_epochs: int,
+        seed: int,
+        remove_set: Optional[Iterable[int]] = None,
+    ) -> None:
+        self.num_samples = int(num_samples)
+        self.num_epochs = int(num_epochs)
+        self._epoch = 0
+        self._remove_set = set(remove_set) if remove_set is not None else None
+
+        g = torch.Generator()
+        g.manual_seed(int(seed))
+        base = torch.arange(self.num_samples)
+        self._perms: List[List[int]] = []
+        for _ in range(self.num_epochs):
+            self._perms.append(base[torch.randperm(self.num_samples, generator=g)].tolist())
+
+    def set_epoch(self, epoch: int) -> None:
+        self._epoch = int(epoch) % self.num_epochs
+
+    def __iter__(self):
+        order = self._perms[self._epoch]
+        if self._remove_set:
+            order = (i for i in order if i not in self._remove_set)
+        return iter(order)
+
+    def __len__(self) -> int:
+        if self._remove_set:
+            return self.num_samples - len(self._remove_set)
+        return self.num_samples
+
+
+def create_cifar10_loaders(
+    data_path: str = "./data",
+    batch_size: int = 512,
+    test_bs: Optional[int] = None,
+    num_workers: Optional[int] = None,
+    drop_last_train: bool = True,
+    seed: int = 0,
+    num_epochs: int = 200,
+    augment: bool = True,
+    train_examples_remove: Optional[Sequence[int]] = None,
+    eval_idx: Optional[int] = None,
+    shuffle_train: bool = True
+) -> Dict[str, DataLoader]:
+    """
+    Create CIFAR-10 train/test DataLoaders with:
+      - stable per-epoch shuffling (even under ablations),
+      - optional deterministic, index-aware augmentations,
+      - optional test subset via eval_idx.
+
+    Args are the same as the old LoaderConfig fields.
+    """ 
+    # NB: should add a check that shuffle_train is not True when train_examples_remove is not None
     if num_workers is None:
         num_workers = min(4, os.cpu_count() or 1)  # safe default
 
-    normalize = transforms.Normalize((0.4914, 0.4822, 0.4465),
-                                    (0.2023, 0.1994, 0.2010))
-
-    # Train transforms
-    if augmentation:
-        train_tfms = transforms.Compose([
-            transforms.RandomHorizontalFlip(),
-            transforms.RandomAffine(0),
-            transforms.ToTensor(),
-            normalize,
-        ])
-    else:
-        train_tfms = transforms.Compose([
-            transforms.ToTensor(),
-            normalize,
-        ])
-
-    # Test transforms (no aug)
-    test_tfms = transforms.Compose([
-        transforms.ToTensor(),
-        normalize,
+    # --- Base datasets ---
+    train_base = torchvision.datasets.CIFAR10(
+        root=data_path, train=True, download=True, transform=None
+    )
+    test_transform = torchvision.transforms.Compose([
+        torchvision.transforms.ToTensor(),
+        torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
     ])
+    test_base = torchvision.datasets.CIFAR10(
+        root=data_path, train=False, download=True, transform=test_transform
+    )
 
-    # Datasets
-    train_ds = torchvision.datasets.CIFAR10(root=data_path, train=True, download=True, transform=train_tfms)
-    test_ds  = torchvision.datasets.CIFAR10(root=data_path, train=False, download=True, transform=test_tfms)
-
-    # Remove specified training examples (Subset over keep-indices)
-    if train_examples_remove is not None and len(train_examples_remove) > 0:
-        total = len(train_ds)  # 50,000 for CIFAR-10 train
-        remove_set = set(int(i) for i in train_examples_remove)
-        keep_idx = sorted(i for i in range(total) if i not in remove_set)
-        train_ds = Subset(train_ds, keep_idx)
-
-    # If evaluating a single test example, restrict and use batch size 1
+    # Optional test subset
     if eval_idx is not None:
-        test_ds = Subset(test_ds, [int(eval_idx)])
-        test_bs = 1
+        test_ds: Dataset = torch.utils.data.Subset(test_base, [eval_idx])
     else:
-        test_bs = batch_size
+        test_ds = test_base
 
-    # Match your loader ordering/drop_last semantics:
-    # - augmentation=True  -> train shuffled + drop_last, test sequential
-    # - augmentation=False -> both sequential, no dropping
-    shuffle_train = bool(augmentation)
-    drop_last_train = bool(augmentation)
-    shuffle_test = False
-    drop_last_test = False
+    # --- Train dataset (augs) ---
+    if augment:
+        train_transform = torchvision.transforms.Compose([
+            torchvision.transforms.RandomCrop(32, padding=4),
+            torchvision.transforms.RandomHorizontalFlip(),
+            torchvision.transforms.ToTensor(),
+            torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
+        ])
+        train_ds = torchvision.datasets.CIFAR10(
+            root=data_path, train=True, download=False, transform=train_transform
+        )
+    else:
+        train_transform = torchvision.transforms.Compose([
+            torchvision.transforms.ToTensor(),
+            torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
+        ])
+        train_ds = torchvision.datasets.CIFAR10(
+            root=data_path, train=True, download=False, transform=train_transform
+        )
 
-    persistent = (num_workers or 0) > 0
+    # --- Sampler with stable epoch permutations + ablation filtering ---
+    remove_set = set(map(int, train_examples_remove or []))
+    train_sampler = EpochPermutationSampler(
+        num_samples=len(train_base),
+        num_epochs=num_epochs,
+        seed=seed,
+        remove_set=remove_set if len(remove_set) > 0 else None,
+    )
 
-    loaders = {
-        "train": DataLoader(
-            train_ds, batch_size=batch_size, shuffle=shuffle_train,
-            num_workers=num_workers, pin_memory=True,
-            persistent_workers=persistent, drop_last=drop_last_train
-        ),
-        "test": DataLoader(
-            test_ds, batch_size=test_bs, shuffle=shuffle_test,
-            num_workers=num_workers, pin_memory=True,
-            persistent_workers=persistent, drop_last=drop_last_test
-        ),
-    }
-    return loaders
+    # --- DataLoaders ---
+    g = dataloader_rng(seed)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=(None if shuffle_train else False),
+        sampler=(train_sampler if shuffle_train else None),
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        drop_last=drop_last_train,
+        worker_init_fn=_seed_worker,
+        generator=g,
+    )
+    test_loader = DataLoader(
+        test_ds,
+        batch_size=test_bs or batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        drop_last=False,
+        worker_init_fn=_seed_worker,
+    )
+
+    return {"train": train_loader, "test": test_loader}
 
 
-def train(model, loaders, epochs=24, device='cuda'):
+def train(model, train_loader, epochs=24, device='cuda'):
     """
     Trains a resnet9; configuration taken from FFCV CIFAR-10 demonstration
     https://docs.ffcv.io/ffcv_examples/cifar10.html
@@ -120,7 +211,7 @@ def train(model, loaders, epochs=24, device='cuda'):
     """
     model.to(device)
     opt = SGD(model.parameters(), lr=.5, momentum=0.9, weight_decay=5e-4)
-    iters_per_epoch = len(loaders['train'])
+    iters_per_epoch = len(train_loader)
     lr_schedule = np.interp(np.arange((epochs+1) * iters_per_epoch),
                             [0, 5 * iters_per_epoch, epochs * iters_per_epoch],
                             [0, 1, 0])
@@ -130,8 +221,10 @@ def train(model, loaders, epochs=24, device='cuda'):
     loss_fn = CrossEntropyLoss(label_smoothing=0.) 
 
     model.train()
-    for _ in range(epochs):
-        for ims, labs in tqdm(loaders['train']):
+    for epoch in range(epochs):
+        train_loader.sampler.set_epoch(epoch)
+        
+        for ims, labs in tqdm(train_loader):
             ims = ims.to(device, non_blocking=True)
             labs = labs.to(device, non_blocking=True)
 

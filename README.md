@@ -2,6 +2,8 @@
 
 ## Environment setup
 
+<!-- FFCV no longer needed ... -->
+
 The following is for my CUDA version of 12.6.
 ```
 # 1) Create a new env (use conda-forge + strict priority for consistency)

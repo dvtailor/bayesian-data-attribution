@@ -1,6 +1,7 @@
 import math
 import torch
 from trak.modelout_functions import AbstractModelOutput
+from trak.score_computers import BasicScoreComputer
 
 class SumOfLogitsModelOutput(AbstractModelOutput):
     """Sum-of-Logits pNTK model output for TRAK.
@@ -95,3 +96,39 @@ def finalize_scores_noQ(traker, exp_name, model_ids=None, allow_skip=False):
 
     noQ = (acc / float(completed)).cpu().numpy()
     return noQ
+
+
+class CpuInvScoreComputer(BasicScoreComputer):
+    """
+    Compute xtx^{-1} on CPU in fp32 to avoid GPU OOM, then
+    do the (chunked) GPU matmul to get X @ xtx^{-1}.
+    """
+    def get_x_xtx_inv(self, grads: torch.Tensor, xtx: torch.Tensor) -> torch.Tensor:
+        assert grads.device.type == "cuda" or self.device != "cpu", \
+            "This class is intended for GPU grads with CPU inversion."
+
+        blocks = torch.split(grads, split_size_or_sections=self.CUDA_MAX_DIM_SIZE, dim=0)
+
+        # Move X^T X to CPU in float32 and (optionally) add ridge
+        xtx_reg = xtx.to(torch.float32).cpu()
+        if self.lambda_reg != 0.0:
+            xtx_reg.diagonal().add_(self.lambda_reg)
+
+        xtx_inv_cpu = torch.linalg.inv(xtx_reg.to(torch.float32))
+
+        # Move the inverse back to the ScoreComputer’s device (GPU)
+        xtx_inv = xtx_inv_cpu.to(self.device)
+
+        # center X^TX inverse a bit to avoid numerical issues when going to float16
+        xtx_inv /= xtx_inv.abs().mean()
+
+        xtx_inv = xtx_inv.to(self.dtype)
+
+        result = torch.empty(
+            grads.shape[0], xtx_inv.shape[1], dtype=self.dtype, device=self.device
+        )
+        for i, block in enumerate(blocks):
+            start = i * self.CUDA_MAX_DIM_SIZE
+            end = min(grads.shape[0], (i + 1) * self.CUDA_MAX_DIM_SIZE)
+            result[start:end] = block.to(self.device) @ xtx_inv
+        return result

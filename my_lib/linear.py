@@ -32,9 +32,13 @@ def compute_predictive_variance_ws(features_train, test_feature, obs_noise, retu
 
     n_features = features_train.shape[1]
 
+    # NB: better to do block matrix multiplication with some CUDA_MAX_DIM_SIZE (similar to trak.score_computers.BasicScoreComputer)
+    # but this is set to 20k anyway (close to highest setting that will consider)
     # 2. Form S_N efficiently:  S_N = I_d + x_train_scaledᵀ x_train_scaled
     #    Compute the matrix multiplication directly
-    S = torch.eye(n_features, dtype=features_train.dtype, device=features_train.device) + (1./obs_noise) * features_train.T @ features_train
+    S = (1./obs_noise) * torch.mm(features_train.T, features_train)
+    # Add identity matrix to diagonal elements in-place to save memory
+    S.diagonal().add_(1.0)
 
     # 3. Cholesky factorisation
     L, _ = torch.linalg.cholesky_ex(S, upper=False, check_errors=True)

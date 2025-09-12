@@ -24,7 +24,7 @@ if project_root not in sys.path:
 # local imports
 from my_lib.models import construct_rn9
 from my_lib.train_utils import create_cifar10_loaders, set_seed
-from my_lib.trak_extensions import SumOfLogitsModelOutput
+from my_lib.trak_extensions import CpuInvScoreComputer #, SumOfLogitsModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
 
@@ -71,8 +71,7 @@ def compute_test_gradients_without_finalization(traker, batch, inds=None, num_sa
 
 
 # Configuration parameters
-embedding_dim = 4096  # proj_dim for TRAK (uses rademacher projections by default)
-# obs_noise = 1e-4 # necessary to avoid cholesky issues; Used for margin squashing (1e-6 OK for sum-of-logits) # TODO
+embedding_dim = 4096 # TRAK uses 20480 for CIFAR-10 (uses rademacher projections by default)
 obs_noise = 1e-3
 subset_size = 5  # Number of attributed train examples to show
 seed = 0
@@ -161,11 +160,11 @@ print(f"Computing TRAK projected jacobian features with embedding_dim={embedding
 # NB: projection seeding is based on seed set here as well as model_id
 traker = TRAKer(model=model,
                 task='image_classification',
-                # task=SumOfLogitsModelOutput(),
                 save_dir=save_dir,
                 proj_dim=embedding_dim,
                 train_set_size=len(loader_train.dataset),
                 use_half_precision=False,  # Use float32 precision
+                score_computer=CpuInvScoreComputer,
             )
 
 # Compute TRAK features for train data
@@ -281,7 +280,8 @@ for method_name, method_info in [
     for target_idx in target_indices:
         test_point = features_test[target_idx]  # Shape: [embedding_dim]
         
-        # Call the appropriate attribution method
+        # Time the attribution method computation
+        start_time = time.time()
         attributed_indices = method_info["func"](
             features_train,
             test_point, 
@@ -289,10 +289,12 @@ for method_name, method_info in [
             obs_noise_tensor,
             **method_info["kwargs"]
         )
+        end_time = time.time()
+        computation_time = end_time - start_time
         
         attribution_results[method_name][target_idx] = attributed_indices
         
-        print(f"  Target {target_idx} ({cifar10_classes[ds_val[target_idx][1]]}): {attributed_indices}")
+        print(f"  Target {target_idx} ({cifar10_classes[ds_val[target_idx][1]]}): {attributed_indices} (computed in {computation_time:.3f}s)")
 
 # Create plots directory
 plots_dir = os.path.join(Path(__file__).parent, 'plots_infogain')

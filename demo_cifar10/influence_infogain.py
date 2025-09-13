@@ -26,7 +26,7 @@ from my_lib.models import construct_rn9
 from my_lib.train_utils import create_cifar10_loaders, set_seed
 from my_lib.trak_extensions import CpuInvScoreComputer #, SumOfLogitsModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
-from my_lib.nn import convert_to_ntk
+# from my_lib.nn import convert_to_ntk
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -72,10 +72,10 @@ def compute_test_gradients_without_finalization(traker, batch, inds=None, num_sa
 
 # Configuration parameters
 embedding_dim = 4096 # TRAK uses 20480 for CIFAR-10 (uses rademacher projections by default)
-obs_noise = 1e-3
+obs_noise = 1e-1 # TODO
 subset_size = 5  # Number of attributed train examples to show
 seed = 0
-override_results = True # If True, recompute all intermediate results; if False, use existing results # TODO
+override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
 
 # Set global seed
 set_seed(seed, deterministic=True)
@@ -166,6 +166,10 @@ traker = TRAKer(model=model,
                 use_half_precision=False,  # Use float32 precision
                 score_computer=CpuInvScoreComputer,
             )
+# Override the normalize factor to be the square root of the projection dimension (TRAK normalizes by sqrt(n_params) for some reason)
+traker.normalize_factor = torch.sqrt(
+    torch.tensor(traker.proj_dim, dtype=torch.float32)
+)
 
 # Compute TRAK features for train data
 print("Computing features for training set...")

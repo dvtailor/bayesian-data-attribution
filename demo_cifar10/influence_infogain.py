@@ -1,3 +1,6 @@
+'''
+This uses the TRAK heuristic for squashing multi-output classification networks for purposes of eNTK evaluation.
+'''
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")

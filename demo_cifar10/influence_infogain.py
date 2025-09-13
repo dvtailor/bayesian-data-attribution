@@ -27,50 +27,11 @@ if project_root not in sys.path:
 # local imports
 from my_lib.models import construct_rn9
 from my_lib.train_utils import create_cifar10_loaders, set_seed
-from my_lib.trak_extensions import CpuInvScoreComputer #, SumOfLogitsModelOutput
+from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization #, SumOfLogitsModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 # from my_lib.nn import convert_to_ntk
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-
-
-def compute_test_gradients_without_finalization(traker, batch, inds=None, num_samples=None):
-    """
-    Custom function to compute test gradients without requiring model finalization.
-    This replicates the gradient computation part of traker.score() without the 
-    finalization check that prevents execution.
-    
-    Args:
-        traker: TRAKer instance
-        batch: Input batch [images, labels]
-        inds: Optional indices for the batch samples  
-        num_samples: Optional number of samples in batch
-    """
-    
-    # Parameter validation (same as in traker.score)
-    assert (inds is None) or (
-        num_samples is None
-    ), "Exactly one of num_samples and inds should be specified"
-    assert (inds is not None) or (
-        num_samples is not None
-    ), "Exactly one of num_samples and inds should be specified"
-
-    if num_samples is not None:
-        inds = np.arange(traker._last_ind_target, traker._last_ind_target + num_samples)
-        traker._last_ind_target += num_samples
-    else:
-        num_samples = inds.reshape(-1).shape[0]
-
-    # Core gradient computation (same as in traker.score but without finalization check)
-    grads = traker.gradient_computer.compute_per_sample_grad(batch=batch)
-    grads = traker.projector.project(grads, model_id=traker.saver.current_model_id)
-    grads /= traker.normalize_factor
-
-    # Store the gradients
-    exp_name = traker.saver.current_experiment_name
-    traker.saver.current_store[f"{exp_name}_grads"][inds] = (
-        grads.to(traker.dtype).cpu().clone().detach()
-    )
 
 
 # Configuration parameters

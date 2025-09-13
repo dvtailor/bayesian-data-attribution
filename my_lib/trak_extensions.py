@@ -1,6 +1,6 @@
 import math
 import torch
-from trak.modelout_functions import AbstractModelOutput
+from trak.modelout_functions import AbstractModelOutput, ImageClassificationModelOutput
 from trak.score_computers import BasicScoreComputer
 
 class SumOfLogitsModelOutput(AbstractModelOutput):
@@ -48,6 +48,66 @@ class SumOfLogitsModelOutput(AbstractModelOutput):
         ]
         # Shape: [B, 1]
         return (1 - ps).detach().unsqueeze(-1)
+
+
+class KthLogitModelOutput(ImageClassificationModelOutput):
+    """
+    Custom TRAK task that returns the k-th logit for each example.
+
+    We subclass ImageClassificationModelOutput only to inherit its implementation of
+    get_out_to_loss_grad (it's not important for our use, but TRAK will call it).
+    """
+    def __init__(self, k: int, **kwargs):
+        super().__init__(**kwargs)
+        self.k = int(k)
+
+    def get_output(
+        self,
+        model: torch.nn.Module,
+        weights,
+        buffers,
+        image: torch.Tensor,
+        label: torch.Tensor,   # unused here; kept for signature compatibility
+    ) -> torch.Tensor:
+        logits = torch.func.functional_call(model, (weights, buffers), image.unsqueeze(0))
+        logits_correct = logits[:, self.k]
+        return logits_correct.squeeze()
+
+
+class CpuInvScoreComputer(BasicScoreComputer):
+    """
+    Compute xtx^{-1} on CPU in fp32 to avoid GPU OOM, then
+    do the (chunked) GPU matmul to get X @ xtx^{-1}.
+    """
+    def get_x_xtx_inv(self, grads: torch.Tensor, xtx: torch.Tensor) -> torch.Tensor:
+        assert grads.device.type == "cuda" or self.device != "cpu", \
+            "This class is intended for GPU grads with CPU inversion."
+
+        blocks = torch.split(grads, split_size_or_sections=self.CUDA_MAX_DIM_SIZE, dim=0)
+
+        # Move X^T X to CPU in float32 and (optionally) add ridge
+        xtx_reg = xtx.to(torch.float32).cpu()
+        if self.lambda_reg != 0.0:
+            xtx_reg.diagonal().add_(self.lambda_reg)
+
+        xtx_inv_cpu = torch.linalg.inv(xtx_reg.to(torch.float32))
+
+        # Move the inverse back to the ScoreComputer's device (GPU)
+        xtx_inv = xtx_inv_cpu.to(self.device)
+
+        # center X^TX inverse a bit to avoid numerical issues when going to float16
+        xtx_inv /= xtx_inv.abs().mean()
+
+        xtx_inv = xtx_inv.to(self.dtype)
+
+        result = torch.empty(
+            grads.shape[0], xtx_inv.shape[1], dtype=self.dtype, device=self.device
+        )
+        for i, block in enumerate(blocks):
+            start = i * self.CUDA_MAX_DIM_SIZE
+            end = min(grads.shape[0], (i + 1) * self.CUDA_MAX_DIM_SIZE)
+            result[start:end] = block.to(self.device) @ xtx_inv
+        return result
 
 
 def finalize_scores_noQ(traker, exp_name, model_ids=None, allow_skip=False):
@@ -98,37 +158,41 @@ def finalize_scores_noQ(traker, exp_name, model_ids=None, allow_skip=False):
     return noQ
 
 
-class CpuInvScoreComputer(BasicScoreComputer):
+def compute_test_gradients_without_finalization(traker, batch, inds=None, num_samples=None):
     """
-    Compute xtx^{-1} on CPU in fp32 to avoid GPU OOM, then
-    do the (chunked) GPU matmul to get X @ xtx^{-1}.
+    Custom function to compute test gradients without requiring model finalization.
+    This replicates the gradient computation part of traker.score() without the 
+    finalization check that prevents execution.
+    
+    Args:
+        traker: TRAKer instance
+        batch: Input batch [images, labels]
+        inds: Optional indices for the batch samples  
+        num_samples: Optional number of samples in batch
     """
-    def get_x_xtx_inv(self, grads: torch.Tensor, xtx: torch.Tensor) -> torch.Tensor:
-        assert grads.device.type == "cuda" or self.device != "cpu", \
-            "This class is intended for GPU grads with CPU inversion."
+    import numpy as np
+    
+    # Parameter validation (same as in traker.score)
+    assert (inds is None) or (
+        num_samples is None
+    ), "Exactly one of num_samples and inds should be specified"
+    assert (inds is not None) or (
+        num_samples is not None
+    ), "Exactly one of num_samples and inds should be specified"
 
-        blocks = torch.split(grads, split_size_or_sections=self.CUDA_MAX_DIM_SIZE, dim=0)
+    if num_samples is not None:
+        inds = np.arange(traker._last_ind_target, traker._last_ind_target + num_samples)
+        traker._last_ind_target += num_samples
+    else:
+        num_samples = inds.reshape(-1).shape[0]
 
-        # Move X^T X to CPU in float32 and (optionally) add ridge
-        xtx_reg = xtx.to(torch.float32).cpu()
-        if self.lambda_reg != 0.0:
-            xtx_reg.diagonal().add_(self.lambda_reg)
+    # Core gradient computation (same as in traker.score but without finalization check)
+    grads = traker.gradient_computer.compute_per_sample_grad(batch=batch)
+    grads = traker.projector.project(grads, model_id=traker.saver.current_model_id)
+    grads /= traker.normalize_factor
 
-        xtx_inv_cpu = torch.linalg.inv(xtx_reg.to(torch.float32))
-
-        # Move the inverse back to the ScoreComputer’s device (GPU)
-        xtx_inv = xtx_inv_cpu.to(self.device)
-
-        # center X^TX inverse a bit to avoid numerical issues when going to float16
-        xtx_inv /= xtx_inv.abs().mean()
-
-        xtx_inv = xtx_inv.to(self.dtype)
-
-        result = torch.empty(
-            grads.shape[0], xtx_inv.shape[1], dtype=self.dtype, device=self.device
-        )
-        for i, block in enumerate(blocks):
-            start = i * self.CUDA_MAX_DIM_SIZE
-            end = min(grads.shape[0], (i + 1) * self.CUDA_MAX_DIM_SIZE)
-            result[start:end] = block.to(self.device) @ xtx_inv
-        return result
+    # Store the gradients
+    exp_name = traker.saver.current_experiment_name
+    traker.saver.current_store[f"{exp_name}_grads"][inds] = (
+        grads.to(traker.dtype).cpu().clone().detach()
+    )

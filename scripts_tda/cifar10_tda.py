@@ -36,8 +36,7 @@ from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Global configuration
-# SUBSET_SIZE_REMOVAL_LST = [200, 400, 600, 800, 1000, 1200] # TODO
-SUBSET_SIZE_REMOVAL_LST = [200]
+SUBSET_SIZE_REMOVAL_LST = [200, 400, 600, 800, 1000, 1200]
 
 
 # --------------------------------------------------------------------------- #

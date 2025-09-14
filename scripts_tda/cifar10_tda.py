@@ -444,7 +444,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size):
     model = model.to(memory_format=torch.channels_last).to(device)
     
     print("Training model...")
-    model = train(model, loaders['train'], epochs=24)
+    model = train(model, loaders['train'], epochs=1) # TODO epochs=24
     print("Initial training complete§d!")
     
     # Step 2: Compute logit margins and select test example

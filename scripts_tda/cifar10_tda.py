@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""
+Script to perform subset removal counterfactual evaluation for a given training data attribution (TDA) method.
+"""
+import os
+os.environ.setdefault("PYTHONHASHSEED", "0")
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
+import argparse
+import sys
+from pathlib import Path
+import torch
+import torch.nn as nn
+from torch.amp import autocast
+from tqdm import tqdm
+import numpy as np
+import random
+import shutil
+from trak import TRAKer
+import warnings
+import json
+
+warnings.filterwarnings('ignore')
+
+# Add project root to path
+project_root = str(Path(__file__).parent.parent)
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
+# Local imports
+from my_lib.models import construct_rn9
+from my_lib.train_utils import create_cifar10_loaders, train, set_seed
+from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
+from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
+
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+# Global configuration
+# SUBSET_SIZE_REMOVAL_LST = [200, 400, 600, 800, 1000, 1200] # TODO
+SUBSET_SIZE_REMOVAL_LST = [200]
+
+
+# --------------------------------------------------------------------------- #
+#  Helpers to use same init in retraining w/ dataset ablations
+# --------------------------------------------------------------------------- #
+@torch.no_grad()
+def capture_init_state(model: torch.nn.Module) -> dict:
+    """
+    Returns a CPU, detached, cloned copy of the model's state_dict.
+    Safe to reuse across many .load_state_dict() calls.
+    """
+    return {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+@torch.no_grad()
+def reset_model_to_init(model: torch.nn.Module, init_state: dict):
+    """
+    Loads the given init state into `model`.
+    Uses strict=True so you catch shape/arch drift immediately.
+    """
+    model.load_state_dict(init_state, strict=True)
+    model.zero_grad(set_to_none=True)
+
+
+# --------------------------------------------------------------------------- #
+#  Helper to compute logit margins
+# --------------------------------------------------------------------------- #
+def compute_logit_margins(logits, labels):
+    """
+    Compute logit margins for a batch.
+    
+    Args:
+        logits: torch.Tensor of shape (batch_size, num_classes)
+        labels: torch.Tensor of shape (batch_size,)
+    
+    Returns:
+        margins: torch.Tensor of shape (batch_size,)
+    """
+    batch_size, num_classes = logits.shape
+    
+    # Get logits for true classes
+    true_class_logits = logits[torch.arange(batch_size), labels]
+    
+    # Create mask to exclude true class logits
+    mask = torch.ones_like(logits, dtype=torch.bool)
+    mask[torch.arange(batch_size), labels] = False
+    
+    # Get max logit from non-true classes
+    masked_logits = logits.clone()
+    masked_logits[~mask] = float('-inf')  # Set true class logits to -inf
+    max_other_logits = masked_logits.max(dim=1)[0]
+    
+    # Compute margins
+    margins = true_class_logits - max_other_logits
+    
+    return margins
+
+
+# --------------------------------------------------------------------------- #
+#  Helper to get subset removal indices
+# --------------------------------------------------------------------------- #
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path):
+    """
+    Get indices for subset removal based on TDA method.
+    
+    Args:
+        tda_method (str): The TDA method ('random', 'trak')
+        idx_test (int): Test example index
+        max_subset_size (int): Maximum number of indices to return
+        model (torch.nn.Module): Trained model (required for 'trak')
+        data_path (str): Path to CIFAR-10 dataset (required for 'trak')
+    
+    Returns:
+        list: List of train indices to remove
+    """
+    if tda_method == 'random':
+        # For CIFAR-10 training set, there are 50,000 examples
+        total_train_examples = 50000
+        subset_removal_indices_all = random.sample(range(total_train_examples), max_subset_size)
+        return subset_removal_indices_all
+    elif tda_method == 'trak':    
+        print(f"Computing TRAK scores for test example {idx_test}...")
+        
+        # Create FFCV dataloaders for TRAK (no augmentation, float32)
+        # We need to create a loader that contains only our target test example
+        batch_size = 128
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,  # No augmentation for TRAK
+            eval_idx=idx_test,  # Only evaluate this specific test example
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        
+        loader_train = loaders['train']
+        loader_target = loaders['test']
+        
+        # Set up temporary directory for TRAK results
+        save_dir = f'/dev/shm/trak_{seed}_{idx_test}/'
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        proj_dim = 20480 # NB: should be placed in a config for clarity.
+        # Set up the TRAKer class
+        traker = TRAKer(
+            model=model,
+            task='image_classification',
+            save_dir=save_dir,
+            proj_dim=proj_dim,
+            train_set_size=len(loader_train.dataset),
+            use_half_precision=False,
+            projector_seed=seed,
+        )
+        
+        # Compute TRAK features for train data
+        traker.load_checkpoint(model.state_dict(), model_id=0)
+        for batch in tqdm(loader_train, desc="Computing TRAK features for train data"):
+            images, labels = batch
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            batch = [images, labels]  # TRAK expects list format
+            traker.featurize(batch=batch, num_samples=batch[0].shape[0])
+        
+        traker.finalize_features()
+        
+        traker.start_scoring_checkpoint(
+            exp_name='tda_evaluation',
+            checkpoint=model.state_dict(),
+            model_id=0,
+            num_targets=1  # Only one target (our test example)
+        )
+        
+        for batch in tqdm(loader_target, desc="Computing TRAK scores for target"):
+            images, labels = batch
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            batch = [images, labels]  # TRAK expects list format
+            traker.score(batch=batch, num_samples=batch[0].shape[0])
+        
+        scores = traker.finalize_scores(exp_name='tda_evaluation') # NB: originally proposed TRAK score (final-model-only).
+        # scores = finalize_scores_noQ(traker, 'tda_evaluation', model_ids=[0])
+        
+        # Clean up temporary directory
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        # Extract scores for our single target (shape should be [num_train, 1])
+        target_scores = scores[:, 0]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples
+        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+        subset_removal_indices_all = highest_scoring_indices.tolist()
+        
+        print(f"Selected {len(subset_removal_indices_all)} highest TRAK scoring examples")
+        
+        return subset_removal_indices_all
+    elif tda_method in ['infogain', 'infogain_approx', 'infoloss']:
+        print(f"Computing {tda_method} scores for test example {idx_test}...")
+        
+        # Fixed parameters for Info-Gain methods
+        embedding_dim = 4096  # TRAK projection dimension
+        # Note: obs_noise will be determined dynamically by retry mechanism (starts at 1e-6)
+        
+        # Get test label to determine which logit to compute features for
+        # We need to get the test label first
+        batch_size = 128
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,  # No augmentation
+            eval_idx=idx_test,  # Only evaluate this specific test example
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        
+        loader_train = loaders['train']
+        loader_target = loaders['test']
+        
+        # Get the test label
+        test_label = None
+        for _, labels in loader_target:
+            test_label = labels[0].item()  # Get the first (and only) label
+            break
+        if test_label is None:
+            raise ValueError("Could not determine test label")
+        
+        print(f"Test example {idx_test} has label {test_label}")
+        
+        # Set up temporary directory for TRAK intermediate files
+        save_dir = f'/dev/shm/{tda_method}_{seed}_{idx_test}/'
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        # Set up the TRAKer class for computing projected jacobian features
+        # for the specific logit corresponding to the test label
+        print(f"Computing TRAK projected jacobian features for logit {test_label} with embedding_dim={embedding_dim}")
+        
+        traker = TRAKer(
+            model=model,
+            task=KthLogitModelOutput(k=test_label),  # Only compute for test label logit
+            save_dir=save_dir,
+            proj_dim=embedding_dim,
+            train_set_size=len(loader_train.dataset),
+            use_half_precision=False,  # Use float32 precision
+            score_computer=CpuInvScoreComputer,
+            projector_seed=seed,
+        )
+        # Override the normalize factor to be the square root of the projection dimension
+        traker.normalize_factor = torch.sqrt(
+            torch.tensor(traker.proj_dim, dtype=torch.float32)
+        )
+        
+        # Compute TRAK features for train data
+        print(f"Computing features for training set for logit {test_label}...")
+        traker.load_checkpoint(model.state_dict(), model_id=0)
+        
+        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {test_label}"):
+            images, labels = batch
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            batch = [images, labels]  # TRAK expects list format
+            traker.featurize(batch=batch, num_samples=batch[0].shape[0])
+        
+        # Load train jacobians/gradients from TRAK's saved files
+        traker.saver.load_current_store(0)  # model_id=0
+        features_train = torch.as_tensor(traker.saver.current_store["grads"], device=device).float()
+        
+        print(f"Training features shape: {features_train.shape}")
+        print(f"Training features dtype: {features_train.dtype}")
+        
+        # Compute TRAK scores/features for test data
+        print(f"Computing features for test set for logit {test_label}...")
+        traker.start_scoring_checkpoint(
+            exp_name=tda_method,
+            checkpoint=model.state_dict(),
+            model_id=0,
+            num_targets=1  # Only one target (our test example)
+        )
+        
+        for batch in tqdm(loader_target, desc=f"Computing TRAK scores for test data for logit {test_label}"):
+            images, labels = batch
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            batch = [images, labels]  # TRAK expects list format
+            compute_test_gradients_without_finalization(traker, batch=batch, num_samples=batch[0].shape[0])
+        
+        # Load test features from TRAK's saved files
+        traker.saver.load_current_store(0, tda_method, 1)  # model_id=0, exp_name, num_targets
+        features_test = torch.as_tensor(traker.saver.current_store[f"{tda_method}_grads"], device=device).float()
+        
+        print(f"Test features shape: {features_test.shape}")
+        print(f"Test features dtype: {features_test.dtype}")
+        
+        # Get test feature (should be single test point)
+        test_feature = features_test[0]  # Shape: [embedding_dim]
+        
+        print(f"Test feature shape: {test_feature.shape}")
+        
+        # Helper function to retry with increasing observation noise
+        def retry_greedy_optimization(func, features_train, test_feature, max_subset_size, **kwargs):
+            """
+            Retry greedy optimization with increasing observation noise to handle Cholesky decomposition errors.
+            Starts with 1e-6 and increases by factor of 10 until 1e6, then gives up.
+            
+            Args:
+                func: The greedy optimization function to call
+                features_train: Training features tensor
+                test_feature: Test feature tensor  
+                max_subset_size: Maximum subset size
+                **kwargs: Additional arguments (e.g., var_approx for greedy_optimize_obj1_ws)
+            """
+            obs_noise_values = [1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6]
+            
+            for obs_noise_val in obs_noise_values:
+                try:
+                    # Convert observation noise to tensor
+                    obs_noise_tensor = torch.tensor(obs_noise_val, dtype=torch.float32, device=features_train.device)
+                    print(f"Trying with observation noise: {obs_noise_val}")
+                    
+                    result = func(features_train, test_feature, max_subset_size, obs_noise_tensor, **kwargs)
+                    print(f"Success with observation noise: {obs_noise_val}")
+                    return result
+                    
+                except torch._C._LinAlgError as e:
+                    if "not positive-definite" in str(e):
+                        print(f"Cholesky error with obs_noise={obs_noise_val}: {str(e)}")
+                        if obs_noise_val == 1e6:  # Last attempt
+                            print("All observation noise values failed. Giving up.")
+                            raise RuntimeError(f"Could not complete Cholesky decomposition even with maximum observation noise (1e6). Original error: {str(e)}")
+                        continue
+                    else:
+                        # Re-raise if it's a different kind of LinAlgError
+                        raise
+                except Exception as e:
+                    # Re-raise any other exceptions
+                    raise
+            
+            # Should never reach here, but just in case
+            raise RuntimeError("Unexpected error in retry mechanism")
+        
+        # Apply the appropriate attribution method with retry mechanism
+        if tda_method == 'infogain':
+            attributed_indices = retry_greedy_optimization(
+                greedy_optimize_obj1_ws,
+                features_train, 
+                test_feature, 
+                max_subset_size,
+                var_approx=False
+            )
+        elif tda_method == 'infogain_approx':
+            attributed_indices = retry_greedy_optimization(
+                greedy_optimize_obj1_ws,
+                features_train, 
+                test_feature, 
+                max_subset_size,
+                var_approx=True
+            )
+        elif tda_method == 'infoloss':
+            attributed_indices = retry_greedy_optimization(
+                greedy_optimize_obj2_ws,
+                features_train, 
+                test_feature, 
+                max_subset_size
+            )
+        
+        # Clean up temporary directory
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        print(f"Selected {len(attributed_indices)} training examples using {tda_method}")
+        
+        return attributed_indices
+    else:
+        raise ValueError(f"Unsupported TDA method: {tda_method}")
+
+
+# --------------------------------------------------------------------------- #
+#  Export results function
+# --------------------------------------------------------------------------- #
+def export_results(result_dict):
+    """
+    Export results dictionary to JSONL file.
+    
+    Args:
+        result_dict (dict): Dictionary containing all results to export
+    """
+    # Create results directory if it doesn't exist
+    results_dir = os.path.join(project_root, 'results_tda')
+    os.makedirs(results_dir, exist_ok=True)
+    
+    # Export to JSONL file
+    results_file = os.path.join(results_dir, 'run_cifar10_tda.jsonl')
+    with open(results_file, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(result_dict) + '\n')
+    
+    print(f"\nResults exported to: {results_file}")
+    print(f"Run ID: {result_dict.get('run_id', 'unknown')}")
+
+
+# --------------------------------------------------------------------------- #
+#  Main function
+# --------------------------------------------------------------------------- #
+def main(seed, tda_method, idx_query):
+    
+    print(f"Starting CIFAR-10 TDA evaluation with:")
+    print(f"  Seed: {seed}")
+    print(f"  TDA method: {tda_method}")
+    print(f"  Query index rank: {idx_query}")
+    print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
+    
+    # Set seed
+    set_seed(seed, deterministic=True)
+    print(f"Random seed set to {seed}")
+    
+    # Step 1: Train ResNet9 on CIFAR-10
+    print("\n" + "="*50)
+    print("STEP 1: Training ResNet9 on CIFAR-10")
+    print("="*50)
+    
+    # Create data loaders for initial training
+    data_path = os.path.join(project_root, 'data')
+    loaders = create_cifar10_loaders(
+        data_path=data_path,
+        batch_size=512,
+        seed=seed,
+        num_epochs=24
+    )
+    
+    # Construct and train model
+    model = construct_rn9()
+    init_state = capture_init_state(model)
+    model = model.to(memory_format=torch.channels_last).to(device)
+    
+    print("Training model...")
+    model = train(model, loaders['train'], epochs=24)
+    print("Initial training complete§d!")
+    
+    # Step 2: Compute logit margins and select test example
+    print("\n" + "="*50)
+    print("STEP 2: Computing logit margins and selecting test example")
+    print("="*50)
+    
+    model.eval()
+    model.float()  # Ensure float32 precision
+    
+    
+    test_loader = loaders['test']
+    
+    # Compute logit margins for all test examples
+    all_margins = []
+    all_labels = []
+    all_predictions = []
+    
+    print("Computing logit margins...")
+    with torch.no_grad():
+        for images, labels in tqdm(test_loader, desc="Processing test batches"):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            logits = model(images)
+            predictions = logits.argmax(dim=1)
+            margins = compute_logit_margins(logits, labels)
+            
+            all_margins.append(margins.cpu())
+            all_labels.append(labels.cpu())
+            all_predictions.append(predictions.cpu())
+    
+    # Concatenate all results
+    all_margins = torch.cat(all_margins, dim=0).numpy()
+    all_labels = torch.cat(all_labels, dim=0).numpy()
+    all_predictions = torch.cat(all_predictions, dim=0).numpy()
+    
+    # Compute and print test accuracy
+    test_accuracy = (all_predictions == all_labels).mean()
+    print(f"Test accuracy: {test_accuracy*100:.2f}%")
+    
+    # Filter test examples with logit margin exceeding threshold
+    # NB: Purpose of this is to avoid margin examples but this is deviating from original setup
+    margin_threshold = 0. #2.0
+    high_margin_mask = all_margins > margin_threshold
+    high_margin_indices = np.where(high_margin_mask)[0]
+    
+    print(f"Found {len(high_margin_indices)} test examples with margin > {margin_threshold}")
+    
+    # Check if we have enough high-margin examples
+    if len(high_margin_indices) < idx_query + 1:
+        raise ValueError(f"Not enough high-margin examples: found {len(high_margin_indices)}, need at least {idx_query + 1}")
+    
+    # Shuffle the high-margin indices
+    np.random.shuffle(high_margin_indices)
+    
+    # Select the test example at rank idx_query from shuffled high-margin examples
+    idx_test = high_margin_indices[idx_query]
+    selected_margin = all_margins[idx_test]
+    selected_class = all_labels[idx_test]
+    
+    # # NEW: Select the test example with smallest margin among filtered examples
+    # high_margin_margins = all_margins[high_margin_indices]
+    # min_margin_idx = np.argmin(high_margin_margins)
+    # idx_test = high_margin_indices[min_margin_idx]
+    # selected_margin = all_margins[idx_test]
+    # selected_class = all_labels[idx_test]
+    
+    # CIFAR-10 class names
+    cifar10_classes = [
+        'airplane', 'automobile', 'bird', 'cat', 'deer', 
+        'dog', 'frog', 'horse', 'ship', 'truck'
+    ]
+    
+    print(f"\nSelected test example:")
+    print(f"  Test index: {idx_test}")
+    print(f"  Class: {selected_class} ({cifar10_classes[selected_class]})")
+    print(f"  Logit margin: {selected_margin:.4f}")
+    print(f"  Rank (idx_query): {idx_query}")
+    
+    # Initialize result tracking variables
+    results = []
+    test_info = {
+        "idx_test": int(idx_test),
+        "true_label": int(selected_class),
+        "original_margin": float(selected_margin)
+    }
+    
+    # Step 3: Get subset removal indices
+    print("\n" + "="*50)
+    print("STEP 3: Subset removal evaluation")
+    print("="*50)
+    
+    max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path)
+    
+    print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
+    
+    # Step 4: Iterate over subset sizes and retrain
+    print(f"\nEvaluating subset removal for sizes: {SUBSET_SIZE_REMOVAL_LST}")
+    
+    # Flag to track if early termination occurred
+    early_termination = False
+    
+    for k in SUBSET_SIZE_REMOVAL_LST:
+        print(f"\n--- Subset size k = {k} ---")
+        
+        # Extract first k indices
+        subset_indices = subset_removal_indices_all[:k]
+        
+        # Create new data loaders excluding these indices and targeting our test example
+        loaders_subset = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=512,
+            train_examples_remove=subset_indices,
+            eval_idx=idx_test,
+            seed=seed,
+            num_epochs=24
+        )
+        
+        print(f"Training with {k} examples removed...")
+        
+        # Create and train new model
+        model_subset = construct_rn9()
+        reset_model_to_init(model_subset, init_state)
+        model_subset = model_subset.to(memory_format=torch.channels_last).to(device)
+        model_subset = train(model_subset, loaders_subset['train'], epochs=24)
+        
+        # Test on the selected test example using the single-example test loader
+        model_subset.eval()
+        
+        with torch.no_grad():
+            # The test loader now contains only our target test example
+            for test_image, test_label in loaders_subset['test']:
+                test_image = test_image.to(device, non_blocking=True)
+                test_label = test_label.to(device, non_blocking=True)
+                # Predict with the retrained model
+                with autocast(device):
+                    logits = model_subset(test_image)
+                    prediction = logits.argmax(1).item()
+                    
+                # Compute logit margin
+                margin = compute_logit_margins(logits, test_label).item()
+                    
+                true_label = test_label.item()
+                is_correct = (prediction == true_label)
+                
+                print(f"  Prediction: {prediction} ({cifar10_classes[prediction]})")
+                print(f"  True label: {true_label} ({cifar10_classes[true_label]})")
+                print(f"  Correct classification: {is_correct}")
+                print(f"  Logit margin: {margin:.4f}")
+                
+                # Record result for this subset size
+                results.append({
+                    "k": k,
+                    "is_correct": is_correct,
+                    "margin": float(margin)
+                })
+                
+                # If misclassified, set flag and terminate the loop
+                if not is_correct:
+                    print(f"  MISCLASSIFICATION detected at subset size k={k}. Terminating evaluation.")
+                    early_termination = True
+                    break
+    
+    # Print appropriate completion message
+    if not early_termination:
+        print(f"\nAll subset sizes evaluated successfully. The selected test example remained correctly classified.")
+    
+    # Export results
+    run_id = f"seed={seed}|tda={tda_method}|idx={idx_query}"
+    result_dict = {
+        "run_id": run_id,
+        "seed": seed,
+        "tda_method": tda_method,
+        "idx_query": idx_query,
+        "subset_sizes_planned": SUBSET_SIZE_REMOVAL_LST,
+        "results": results,
+        "early_termination": early_termination,
+        "test_info": test_info
+    }
+    export_results(result_dict)
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
+    parser.add_argument("--seed", type=int, default=0, help="Random seed")
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'infogain', 'infogain_approx', 'infoloss'], 
+                        help="TDA method to use")
+    parser.add_argument("--idx_query", type=int, default=0, 
+                        help="Query index rank (selects idx_query-th highest margin test example)")
+    
+    args = parser.parse_args()
+    main(**vars(args))

@@ -40,7 +40,7 @@ embedding_dim = 4096 # TRAK uses 20480 for CIFAR-10 (uses rademacher projections
 subset_size = 5  # Number of attributed train examples to show
 seed = 0
 override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
-ntk_parameterization = True
+ntk_parameterization = False
 obs_noise = 1e-2 if ntk_parameterization else 1e-1
 
 # Set global seed

@@ -98,7 +98,7 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size):
     """
     Get indices for subset removal based on TDA method.
     
@@ -108,6 +108,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         max_subset_size (int): Maximum number of indices to return
         model (torch.nn.Module): Trained model (required for 'trak')
         data_path (str): Path to CIFAR-10 dataset (required for 'trak')
+        proj_max_batch_size (int): Maximum batch size for TRAK projection
     
     Returns:
         list: List of train indices to remove
@@ -154,7 +155,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             train_set_size=len(loader_train.dataset),
             use_half_precision=False,
             projector_seed=seed,
-            proj_max_batch_size=16 # TODO
+            proj_max_batch_size=proj_max_batch_size
         )
         
         # Compute TRAK features for train data
@@ -253,6 +254,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             use_half_precision=False,  # Use float32 precision
             score_computer=CpuInvScoreComputer,
             projector_seed=seed,
+            proj_max_batch_size=proj_max_batch_size
         )
         # Override the normalize factor to be the square root of the projection dimension
         traker.normalize_factor = torch.sqrt(
@@ -409,12 +411,13 @@ def export_results(result_dict):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query):
+def main(seed, tda_method, idx_query, proj_max_batch_size):
     
     print(f"Starting CIFAR-10 TDA evaluation with:")
     print(f"  Seed: {seed}")
     print(f"  TDA method: {tda_method}")
     print(f"  Query index rank: {idx_query}")
+    print(f"  Projection max batch size: {proj_max_batch_size}")
     print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
     
     # Set seed
@@ -535,7 +538,7 @@ def main(seed, tda_method, idx_query):
     print("="*50)
     
     max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
-    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size)
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
     
@@ -630,7 +633,9 @@ if __name__ == "__main__":
     parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'infogain', 'infogain_approx', 'infoloss'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
-                        help="Query index rank (selects idx_query-th highest margin test example)")
+                        help="Query index rank (selects idx_query-th correctly classified test example)")
+    parser.add_argument("--proj_max_batch_size", type=int, default=32, choices=[16, 32],
+                        help="Maximum batch size for TRAK projection (default: 32)")
     
     args = parser.parse_args()
     main(**vars(args))

@@ -225,7 +225,7 @@ def train(model, train_loader, epochs=24, device='cuda'):
     for epoch in range(epochs):
         train_loader.sampler.set_epoch(epoch)
         
-        for ims, labs in tqdm(train_loader, ascii=True, dynamic_ncols=True, leave=False, file=sys.stdout):
+        for ims, labs in tqdm(train_loader, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             ims = ims.to(device, non_blocking=True)
             labs = labs.to(device, non_blocking=True)
 

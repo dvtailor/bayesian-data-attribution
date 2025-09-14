@@ -137,7 +137,8 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_target = loaders['test']
         
         # Set up temporary directory for TRAK results
-        save_dir = f'/dev/shm/trak_{seed}_{idx_test}/'
+        # save_dir = f'/dev/shm/trak_{seed}_{idx_test}/' # TODO
+        save_dir = f'/home/dharmesh/scratch/trak_{seed}_{idx_test}/'
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         
@@ -233,7 +234,8 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Test example {idx_test} has label {test_label}")
         
         # Set up temporary directory for TRAK intermediate files
-        save_dir = f'/dev/shm/{tda_method}_{seed}_{idx_test}/'
+        # save_dir = f'/dev/shm/{tda_method}_{seed}_{idx_test}/' # TODO
+        save_dir = f'/home/dharmesh/scratch/{tda_method}_{seed}_{idx_test}/'
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         

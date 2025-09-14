@@ -1,5 +1,6 @@
 from typing import Iterable, List, Optional, Sequence, Tuple, Dict
 import os
+import sys
 import random
 import numpy as np
 import torch
@@ -9,7 +10,7 @@ from torch.utils.data import DataLoader, Subset, Dataset, Sampler
 from torch.amp import GradScaler, autocast
 from torch.nn import CrossEntropyLoss
 from torch.optim import SGD, lr_scheduler
-from tqdm import tqdm
+from tqdm.auto import tqdm
 
 
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
@@ -224,7 +225,7 @@ def train(model, train_loader, epochs=24, device='cuda'):
     for epoch in range(epochs):
         train_loader.sampler.set_epoch(epoch)
         
-        for ims, labs in tqdm(train_loader):
+        for ims, labs in tqdm(train_loader, ascii=True, dynamic_ncols=True, leave=False, file=sys.stdout):
             ims = ims.to(device, non_blocking=True)
             labs = labs.to(device, non_blocking=True)
 

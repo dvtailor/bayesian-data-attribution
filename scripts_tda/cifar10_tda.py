@@ -154,6 +154,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             train_set_size=len(loader_train.dataset),
             use_half_precision=False,
             projector_seed=seed,
+            proj_max_batch_size=16 # TODO
         )
         
         # Compute TRAK features for train data

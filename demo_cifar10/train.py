@@ -13,7 +13,7 @@ if project_root not in sys.path:
 import torch
 import torchvision
 from torch.amp import autocast
-from tqdm import tqdm
+from tqdm.auto import tqdm
 
 # local imports
 from my_lib.models import construct_rn9
@@ -44,7 +44,7 @@ model = train(model, loaders['train'], epochs=24)
 model.eval()
 with torch.no_grad():
     total_correct, total_num = 0., 0.
-    for ims, labs in tqdm(loaders['test']):
+    for ims, labs in tqdm(loaders['test'], ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
         ims = ims.to(device, non_blocking=True)
         labs = labs.to(device, non_blocking=True)
 

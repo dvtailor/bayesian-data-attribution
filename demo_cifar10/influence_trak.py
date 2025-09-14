@@ -66,7 +66,7 @@ with torch.no_grad():
     misclassified_indices = []
     current_idx = 0
     
-    for ims, labs in tqdm(loader_targets):
+    for ims, labs in tqdm(loader_targets, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
         # ims and labs are already on cuda from FFCV pipeline
         ims = ims.to(device, non_blocking=True)
         labs = labs.to(device, non_blocking=True)
@@ -115,7 +115,7 @@ traker = TRAKer(model=model,
 # Compute TRAK features for train data
 # Using the single trained model for featurization
 traker.load_checkpoint(model.state_dict(), model_id=0)
-for batch in tqdm(loader_train, desc="Computing TRAK features for train data"):
+for batch in tqdm(loader_train, desc="Computing TRAK features for train data", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
     images, labels = batch
     images = images.to(device, non_blocking=True)
     labels = labels.to(device, non_blocking=True)
@@ -131,7 +131,7 @@ traker.start_scoring_checkpoint(exp_name='quickstart',
                                 model_id=0,
                                 num_targets=len(loader_targets.dataset))
 
-for batch in tqdm(loader_targets, desc="Computing TRAK scores for targets"):
+for batch in tqdm(loader_targets, desc="Computing TRAK scores for targets", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
     images, labels = batch
     images = images.to(device, non_blocking=True)
     labels = labels.to(device, non_blocking=True)

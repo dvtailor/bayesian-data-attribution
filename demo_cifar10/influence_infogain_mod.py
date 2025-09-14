@@ -78,7 +78,7 @@ with torch.no_grad():
     misclassified_indices = []
     current_idx = 0
     
-    for ims, labs in tqdm(loader_test):
+    for ims, labs in tqdm(loader_test, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
         # ims and labs are already on cuda from FFCV pipeline
         ims = ims.to(device, non_blocking=True)
         labs = labs.to(device, non_blocking=True)
@@ -149,7 +149,7 @@ for k in range(n_classes):
     traker.load_checkpoint(model.state_dict(), model_id=0)
 
     if override_results:
-        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {k}"):
+        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {k}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -178,7 +178,7 @@ for k in range(n_classes):
                                     num_targets=len(loader_test.dataset))
 
     if override_results:
-        for batch in tqdm(loader_test, desc=f"Computing TRAK scores for test data for logit {k}"):
+        for batch in tqdm(loader_test, desc=f"Computing TRAK scores for test data for logit {k}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)

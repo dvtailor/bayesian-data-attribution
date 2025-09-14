@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 from torch.amp import autocast
-from tqdm import tqdm
+from tqdm.auto import tqdm
 import numpy as np
 import random
 import shutil
@@ -158,7 +158,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         
         # Compute TRAK features for train data
         traker.load_checkpoint(model.state_dict(), model_id=0)
-        for batch in tqdm(loader_train, desc="Computing TRAK features for train data"):
+        for batch in tqdm(loader_train, desc="Computing TRAK features for train data", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -174,7 +174,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             num_targets=1  # Only one target (our test example)
         )
         
-        for batch in tqdm(loader_target, desc="Computing TRAK scores for target"):
+        for batch in tqdm(loader_target, desc="Computing TRAK scores for target", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -262,7 +262,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Computing features for training set for logit {test_label}...")
         traker.load_checkpoint(model.state_dict(), model_id=0)
         
-        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {test_label}"):
+        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {test_label}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -285,7 +285,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             num_targets=1  # Only one target (our test example)
         )
         
-        for batch in tqdm(loader_target, desc=f"Computing TRAK scores for test data for logit {test_label}"):
+        for batch in tqdm(loader_target, desc=f"Computing TRAK scores for test data for logit {test_label}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -461,7 +461,7 @@ def main(seed, tda_method, idx_query):
     
     print("Computing logit margins...")
     with torch.no_grad():
-        for images, labels in tqdm(test_loader, desc="Processing test batches"):
+        for images, labels in tqdm(test_loader, desc="Processing test batches", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             logits = model(images)

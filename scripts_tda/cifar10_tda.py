@@ -98,7 +98,7 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir):
     """
     Get indices for subset removal based on TDA method.
     
@@ -106,9 +106,11 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         tda_method (str): The TDA method ('random', 'trak')
         idx_test (int): Test example index
         max_subset_size (int): Maximum number of indices to return
+        seed (int): Random seed
         model (torch.nn.Module): Trained model (required for 'trak')
         data_path (str): Path to CIFAR-10 dataset (required for 'trak')
         proj_max_batch_size (int): Maximum batch size for TRAK projection
+        temp_save_dir (str): Temporary directory for saving intermediate files
     
     Returns:
         list: List of train indices to remove
@@ -137,8 +139,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_target = loaders['test']
         
         # Set up temporary directory for TRAK results
-        # save_dir = f'/dev/shm/trak_{seed}_{idx_test}/' # TODO
-        save_dir = f'/home/dharmesh/scratch/trak_{seed}_{idx_test}/'
+        save_dir = os.path.join(temp_save_dir, f'trak_{seed}_{idx_test}')
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         
@@ -156,7 +157,8 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             train_set_size=len(loader_train.dataset),
             use_half_precision=False,
             projector_seed=seed,
-            proj_max_batch_size=proj_max_batch_size
+            proj_max_batch_size=proj_max_batch_size,
+            score_computer=CpuInvScoreComputer
         )
         
         # Compute TRAK features for train data
@@ -234,8 +236,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Test example {idx_test} has label {test_label}")
         
         # Set up temporary directory for TRAK intermediate files
-        # save_dir = f'/dev/shm/{tda_method}_{seed}_{idx_test}/' # TODO
-        save_dir = f'/home/dharmesh/scratch/{tda_method}_{seed}_{idx_test}/'
+        save_dir = os.path.join(temp_save_dir, f'{tda_method}_{seed}_{idx_test}')
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         
@@ -413,7 +414,7 @@ def export_results(result_dict):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, proj_max_batch_size):
+def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir):
     
     print(f"Starting CIFAR-10 TDA evaluation with:")
     print(f"  Seed: {seed}")
@@ -540,7 +541,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size):
     print("="*50)
     
     max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
-    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir)
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
     
@@ -638,6 +639,8 @@ if __name__ == "__main__":
                         help="Query index rank (selects idx_query-th correctly classified test example)")
     parser.add_argument("--proj_max_batch_size", type=int, default=32, choices=[16, 32],
                         help="Maximum batch size for TRAK projection (default: 32)")
+    parser.add_argument("--temp_save_dir", type=str, default="/dev/shm/",
+                        help="Temporary directory for saving intermediate files (default: /dev/shm/)")
     
     args = parser.parse_args()
     main(**vars(args))

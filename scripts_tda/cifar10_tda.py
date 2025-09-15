@@ -213,8 +213,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         embedding_dim = 8192  # TRAK projection dimension
         # Note: obs_noise will be determined dynamically by retry mechanism (starts at 1e-6)
         
-        # Get test label to determine which logit to compute features for
-        # We need to get the test label first
+        # Create dataloaders
         batch_size = 128
         loaders = create_cifar10_loaders(
             data_path=data_path,
@@ -228,16 +227,6 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_train = loaders['train']
         loader_target = loaders['test']
         
-        # Get the test label
-        test_label = None
-        for _, labels in loader_target:
-            test_label = labels[0].item()  # Get the first (and only) label
-            break
-        if test_label is None:
-            raise ValueError("Could not determine test label")
-        
-        print(f"Test example {idx_test} has label {test_label}")
-        
         # Set up temporary directory for TRAK intermediate files
         save_dir = os.path.join(temp_save_dir, f'{tda_method}_{seed}_{idx_test}')
         if os.path.exists(save_dir):
@@ -248,12 +237,12 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         model.float()
         
         # Set up the TRAKer class for computing projected jacobian features
-        # for the specific logit corresponding to the test label
-        print(f"Computing TRAK projected jacobian features for logit {test_label} with embedding_dim={embedding_dim}")
+        # Uses the standard image classification task (TRAK heuristic for multi-output networks)
+        print(f"Computing TRAK projected jacobian features with embedding_dim={embedding_dim}")
         
         traker = TRAKer(
             model=model,
-            task=KthLogitModelOutput(k=test_label),  # Only compute for test label logit
+            task='image_classification',  # Standard image classification task
             save_dir=save_dir,
             proj_dim=embedding_dim,
             train_set_size=len(loader_train.dataset),
@@ -268,10 +257,10 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         )
         
         # Compute TRAK features for train data
-        print(f"Computing features for training set for logit {test_label}...")
+        print("Computing features for training set...")
         traker.load_checkpoint(model.state_dict(), model_id=0)
         
-        for batch in tqdm(loader_train, desc=f"Computing TRAK features for train data for logit {test_label}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
+        for batch in tqdm(loader_train, desc="Computing TRAK features for train data", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -286,7 +275,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Training features dtype: {features_train.dtype}")
         
         # Compute TRAK scores/features for test data
-        print(f"Computing features for test set for logit {test_label}...")
+        print("Computing features for test set...")
         traker.start_scoring_checkpoint(
             exp_name=tda_method,
             checkpoint=model.state_dict(),
@@ -294,7 +283,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             num_targets=1  # Only one target (our test example)
         )
         
-        for batch in tqdm(loader_target, desc=f"Computing TRAK scores for test data for logit {test_label}", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
+        for batch in tqdm(loader_target, desc="Computing TRAK scores for test data", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images, labels = batch
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)

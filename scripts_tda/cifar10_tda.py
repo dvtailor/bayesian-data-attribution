@@ -119,8 +119,9 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         total_train_examples = 50000
         subset_removal_indices_all = random.sample(range(total_train_examples), max_subset_size)
         return subset_removal_indices_all
-    elif tda_method == 'trak':    
-        print(f"Computing TRAK scores for test example {idx_test}...")
+    elif tda_method in ['trak', 'trak_noq']:
+        method_name = "TRAK" if tda_method == 'trak' else "TRAK_noQ"
+        print(f"Computing {method_name} scores for test example {idx_test}...")
         
         # Create FFCV dataloaders for TRAK (no augmentation, float32)
         # We need to create a loader that contains only our target test example
@@ -138,7 +139,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_target = loaders['test']
         
         # Set up temporary directory for TRAK results
-        save_dir = os.path.join(temp_save_dir, f'trak_{seed}_{idx_test}')
+        save_dir = os.path.join(temp_save_dir, f'{tda_method}_{seed}_{idx_test}')
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         
@@ -185,8 +186,11 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             batch = [images, labels]  # TRAK expects list format
             traker.score(batch=batch, num_samples=batch[0].shape[0])
         
-        scores = traker.finalize_scores(exp_name='tda_evaluation') # NB: originally proposed TRAK score (final-model-only).
-        # scores = finalize_scores_noQ(traker, 'tda_evaluation', model_ids=[0])
+        # Choose the appropriate finalization method
+        if tda_method == 'trak':
+            scores = traker.finalize_scores(exp_name='tda_evaluation') # NB: originally proposed TRAK score (final-model-only).
+        else:  # trak_noq
+            scores = finalize_scores_noQ(traker, 'tda_evaluation', model_ids=[0])
         
         # Clean up temporary directory
         if os.path.exists(save_dir):
@@ -199,7 +203,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
         subset_removal_indices_all = highest_scoring_indices.tolist()
         
-        print(f"Selected {len(subset_removal_indices_all)} highest TRAK scoring examples")
+        print(f"Selected {len(subset_removal_indices_all)} highest {method_name} scoring examples")
         
         return subset_removal_indices_all
     elif tda_method in ['infogain', 'infogain_approx', 'infoloss']:
@@ -632,13 +636,13 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'infogain', 'infogain_approx', 'infoloss'], 
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")
     parser.add_argument("--proj_max_batch_size", type=int, default=32, choices=[16, 32],
                         help="Maximum batch size for TRAK projection (default: 32)")
-    parser.add_argument("--temp_save_dir", type=str, default="/dev/shm/",
+    parser.add_argument("--temp_save_dir", type=str, default="/home/dharmesh/scratch/",
                         help="Temporary directory for saving intermediate files (default: /dev/shm/)")
     
     args = parser.parse_args()

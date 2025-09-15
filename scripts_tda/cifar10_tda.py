@@ -210,7 +210,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Computing {tda_method} scores for test example {idx_test}...")
         
         # Fixed parameters for Info-Gain methods
-        embedding_dim = 4096  # TRAK projection dimension
+        embedding_dim = 8192  # TRAK projection dimension
         # Note: obs_noise will be determined dynamically by retry mechanism (starts at 1e-6)
         
         # Get test label to determine which logit to compute features for

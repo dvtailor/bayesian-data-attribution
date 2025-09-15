@@ -605,11 +605,11 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir):
                     "margin": float(margin)
                 })
                 
-                # If misclassified, set flag and terminate the loop
-                if not is_correct:
-                    print(f"  MISCLASSIFICATION detected at subset size k={k}. Terminating evaluation.")
-                    early_termination = True
-                    break
+            # If misclassified, set flag and terminate the loop
+            if not is_correct:
+                print(f"  MISCLASSIFICATION detected at subset size k={k}. Terminating evaluation.")
+                early_termination = True
+                break
     
     # Print appropriate completion message
     if not early_termination:

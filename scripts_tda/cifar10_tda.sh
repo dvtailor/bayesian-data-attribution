@@ -18,6 +18,7 @@ export ftp_proxy=$MY_PROXY_URL
 
 ###### CHANGE THIS ######
 tda_method="random"
+obs_noise=1e-6
 ##########################
 
 SEEDS=(1071 6637 3918) # 4420 5251
@@ -49,6 +50,7 @@ command="python cifar10_tda.py \
             --temp_save_dir=\"${TEMP_SAVE_DIR}\" \
             --idx_query=\"${idx_query}\" \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \
+            --obs_noise=\"${obs_noise}\" \
             --seed=\"${seed}\""
 echo ${command}
 

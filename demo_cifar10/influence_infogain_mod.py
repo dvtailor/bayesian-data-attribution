@@ -37,11 +37,13 @@ device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Configuration parameters
 embedding_dim = 4096 # TRAK uses 20480 for CIFAR-10 (uses rademacher projections by default)
-subset_size = 5  # Number of attributed train examples to show
+subset_size = 10  # Number of attributed train examples to show
 seed = 0
 override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
-ntk_parameterization = False
-obs_noise = 1e-2 if ntk_parameterization else 1e-1
+ntk_parameterization = True
+# obs_noise = 1e-2 if ntk_parameterization else 1e-1
+# obs_noise = 1e-6  # Starting observation noise; will auto-retry with 10x increases if Cholesky errors occur
+obs_noise = 1e6
 
 # Set global seed
 set_seed(seed, deterministic=True)
@@ -136,6 +138,7 @@ for k in range(n_classes):
                     train_set_size=len(loader_train.dataset),
                     use_half_precision=False,  # Use float32 precision
                     score_computer=CpuInvScoreComputer,
+                    projector_seed=seed
             )
     # Override the normalize factor to be the square root of the projection dimension (TRAK normalizes by sqrt(n_params) for some reason)
     traker.normalize_factor = torch.sqrt(
@@ -199,8 +202,52 @@ for k in range(n_classes):
     features_test_all[k] = features_test
 
 
-# Convert observation noise to tensor
-obs_noise_tensor = torch.tensor(obs_noise, dtype=torch.float32, device=features_train_all[0].device)
+def retry_greedy_optimization(func, features_train, test_feature, subset_size, start_obs_noise, **kwargs):
+    """
+    Retry greedy optimization with increasing observation noise to handle Cholesky decomposition errors.
+    Starts with start_obs_noise and increases by factor of 10 until 1e6, then gives up.
+    
+    Args:
+        func: The greedy optimization function to call
+        features_train: Training features tensor
+        test_feature: Test feature tensor  
+        subset_size: Maximum subset size
+        start_obs_noise: Starting observation noise value
+        **kwargs: Additional arguments (e.g., var_approx for greedy_optimize_obj1_ws)
+    """
+    # Generate obs_noise values starting from start_obs_noise
+    current_noise = start_obs_noise
+    obs_noise_values = []
+    while current_noise <= 1e6:
+        obs_noise_values.append(current_noise)
+        current_noise *= 10
+    
+    for obs_noise_val in obs_noise_values:
+        try:
+            # Convert observation noise to tensor
+            obs_noise_tensor = torch.tensor(obs_noise_val, dtype=torch.float32, device=features_train.device)
+            print(f"    Trying with observation noise: {obs_noise_val}")
+            
+            result = func(features_train, test_feature, subset_size, obs_noise_tensor, **kwargs)
+            print(f"    Success with observation noise: {obs_noise_val}")
+            return result
+            
+        except torch._C._LinAlgError as e:
+            if "not positive-definite" in str(e):
+                print(f"    Cholesky error with obs_noise={obs_noise_val}: {str(e)}")
+                if obs_noise_val == obs_noise_values[-1]:  # Last attempt
+                    print("    All observation noise values failed. Giving up.")
+                    raise RuntimeError(f"Could not complete Cholesky decomposition even with maximum observation noise (1e6). Original error: {str(e)}")
+                continue
+            else:
+                # Re-raise if it's a different kind of LinAlgError
+                raise
+        except Exception as e:
+            # Re-raise any other exceptions
+            raise
+    
+    # Should never reach here, but just in case
+    raise RuntimeError("Unexpected error in retry mechanism")
 
 # CIFAR-10 class names
 cifar10_classes = ['airplane', 'automobile', 'bird', 'cat', 'deer', 'dog', 'frog', 'horse', 'ship', 'truck']
@@ -247,7 +294,8 @@ def plot_attributed_images(attribution_method, attributed_indices_dict, target_i
 target_indices = [7, 21, 22]
 attribution_results = {}
 
-print("\nComputing attributions for test images...")
+print(f"\nComputing attributions for test images...")
+print(f"Observation noise configuration: retry mechanism starting from {obs_noise} up to 1e6")
 for method_name, method_info in [
     ("Info-Gain", {"func": greedy_optimize_obj1_ws, "kwargs": {"var_approx": False}}),
     ("Info-Gain (variance-approx)", {"func": greedy_optimize_obj1_ws, "kwargs": {"var_approx": True}}),
@@ -262,11 +310,13 @@ for method_name, method_info in [
         
         # Time the attribution method computation
         start_time = time.time()
-        attributed_indices = method_info["func"](
+        print(f"  Using retry mechanism starting from observation noise: {obs_noise}")
+        attributed_indices = retry_greedy_optimization(
+            method_info["func"],
             features_train_all[test_label],
             test_point, 
             subset_size,
-            obs_noise_tensor,
+            obs_noise,
             **method_info["kwargs"]
         )
         end_time = time.time()

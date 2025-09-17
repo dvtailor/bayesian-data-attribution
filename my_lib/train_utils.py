@@ -197,15 +197,17 @@ def create_cifar10_loaders(
     return {"train": train_loader, "test": test_loader}
 
 
-def train(model, train_loader, epochs=24, device='cuda'):
+def train(model, train_loader, epochs=24, device='cuda', set_epoch=True):
     """
     Trains a resnet9; configuration taken from FFCV CIFAR-10 demonstration
     https://docs.ffcv.io/ffcv_examples/cifar10.html
     
     Args:
         model: PyTorch model to train
-        loaders: Dictionary containing 'train' and 'test' data loaders
+        train_loader: Training data loader
         epochs: Number of training epochs (default: 24)
+        device: Device to train on (default: 'cuda')
+        set_epoch: Whether to call set_epoch on the sampler (default: True)
     
     Returns:
         model: The trained model (modified in-place)
@@ -223,7 +225,8 @@ def train(model, train_loader, epochs=24, device='cuda'):
 
     model.train()
     for epoch in range(epochs):
-        train_loader.sampler.set_epoch(epoch)
+        if set_epoch:
+            train_loader.sampler.set_epoch(epoch)
         
         for ims, labs in tqdm(train_loader, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             ims = ims.to(device, non_blocking=True)

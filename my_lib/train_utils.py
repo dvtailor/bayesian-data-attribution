@@ -108,19 +108,28 @@ def create_cifar10_loaders(
     augment: bool = True,
     train_examples_remove: Optional[Sequence[int]] = None,
     eval_idx: Optional[int] = None,
-    shuffle_train: bool = True
+    shuffle_train: bool = True,
+    seed_test_split: int = 0
 ) -> Dict[str, DataLoader]:
     """
     Create CIFAR-10 train/test DataLoaders with:
       - stable per-epoch shuffling (even under ablations),
       - optional deterministic, index-aware augmentations,
-      - optional test subset via eval_idx.
+      - optional test subset via eval_idx (applied to both test partitions),
+      - test set partitioning for hyperparameter tuning (split ratio fixed at 0.5).
 
-    Args are the same as the old LoaderConfig fields.
+    Args:
+        seed_test_split: Seed for test set partitioning (default: 0)
+        eval_idx: If specified, index within the partitioned test sets.
+                 Applied to both main test loader and test_hyperparam loader.
+        Other args are the same as the old LoaderConfig fields.
     """ 
     # NB: should add a check that shuffle_train is not True when train_examples_remove is not None
     if num_workers is None:
         num_workers = min(4, os.cpu_count() or 1)  # safe default
+    
+    # Fixed test split ratio
+    test_split = 0.5
 
     # --- Base datasets ---
     train_base = torchvision.datasets.CIFAR10(
@@ -134,11 +143,40 @@ def create_cifar10_loaders(
         root=data_path, train=False, download=True, transform=test_transform
     )
 
-    # Optional test subset
+    # Partition test set for hyperparameter tuning
+    test_size = len(test_base)
+    test_indices = list(range(test_size))
+    
+    # Use deterministic splitting based on seed_test_split
+    rng = np.random.RandomState(seed_test_split)
+    rng.shuffle(test_indices)
+    
+    split_point = int(test_size * test_split)
+    test_indices_main = test_indices[:split_point]
+    test_indices_hyperparam = test_indices[split_point:]
+
+    # Apply eval_idx filtering to both test partitions if specified
+    # eval_idx is interpreted as an index within each partitioned space
     if eval_idx is not None:
-        test_ds: Dataset = torch.utils.data.Subset(test_base, [eval_idx])
-    else:
-        test_ds = test_base
+        if eval_idx < len(test_indices_main):
+            # Select the sample at eval_idx position within the main partition
+            test_indices_main = [test_indices_main[eval_idx]]
+        else:
+            # eval_idx is out of bounds for the main partition
+            test_indices_main = []
+            
+        if eval_idx < len(test_indices_hyperparam):
+            # Select the sample at eval_idx position within the hyperparam partition
+            test_indices_hyperparam = [test_indices_hyperparam[eval_idx]]
+        else:
+            # eval_idx is out of bounds for the hyperparam partition
+            test_indices_hyperparam = []
+        
+    # Create subset datasets
+    test_ds: Dataset = torch.utils.data.Subset(test_base, test_indices_main)
+        
+    # Hyperparameter test set now also applies eval_idx filtering
+    test_hyperparam_ds: Dataset = torch.utils.data.Subset(test_base, test_indices_hyperparam)
 
     # --- Train dataset (augs) ---
     if augment:
@@ -193,8 +231,18 @@ def create_cifar10_loaders(
         drop_last=False,
         worker_init_fn=_seed_worker,
     )
+    test_hyperparam_loader = DataLoader(
+        test_hyperparam_ds,
+        batch_size=test_bs or batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        drop_last=False,
+        worker_init_fn=_seed_worker,
+    )
 
-    return {"train": train_loader, "test": test_loader}
+    return {"train": train_loader, "test": test_loader, "test_hyperparam": test_hyperparam_loader}
 
 
 def train(model, train_loader, epochs=24, device='cuda', set_epoch=True):

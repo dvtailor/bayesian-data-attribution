@@ -510,7 +510,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     print(f"  Delta margin (before - after): {delta_margin:.4f}")
     
     # Export results
-    run_id = f"seed={seed}|tda={tda_method}|idx={idx_query}|k={subset_size}"
+    run_id = f"tda={tda_method}|obs_noise={obs_noise}|idx={idx_query}"
     result_dict = {
         "run_id": run_id,
         "seed": seed,

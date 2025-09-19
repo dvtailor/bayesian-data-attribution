@@ -16,10 +16,24 @@ export http_proxy=$MY_PROXY_URL
 export https_proxy=$MY_PROXY_URL
 export ftp_proxy=$MY_PROXY_URL
 
-###### CHANGE THIS ######
-tda_method="random"
-obs_noise=1e-6
-##########################
+# Check if tda_method argument is provided
+if [ $# -eq 0 ]; then
+    echo "Usage: $0 <tda_method>"
+    echo "Example: $0 random"
+    exit 1
+fi
+
+# Get tda_method from command line argument
+tda_method="$1"
+
+# Set obs_noise based on tda_method
+if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
+    obs_noise=1e6
+elif [[ "$tda_method" == "infoloss" ]]; then
+    obs_noise=1e4
+else
+    obs_noise=1e-6
+fi
 
 SEEDS=(1071 6637 3918) # 4420 5251
 

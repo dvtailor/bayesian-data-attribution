@@ -20,6 +20,7 @@ import shutil
 from trak import TRAKer
 import warnings
 import json
+import hashlib
 
 warnings.filterwarnings('ignore')
 
@@ -152,7 +153,11 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     
     # Set up temporary directory for TRAK intermediate files
     ntk_suffix = "_ntk" if NTK_PARAMETERIZATION else ""
-    save_dir = os.path.join(temp_save_dir, f'{tda_method}{ntk_suffix}_{seed}_{idx_test}')
+    # Generate unique hash based on all relevant parameters to avoid path clashes
+    hash_input = f"{tda_method}_{idx_test}_{subset_size}_{seed}_{obs_noise}{ntk_suffix}"
+    unique_hash = hashlib.sha256(hash_input.encode()).hexdigest()[:16]  # Use first 16 chars for brevity
+    save_dir = os.path.join(temp_save_dir, f'tda_{unique_hash}')
+    print(f"Generated unique save directory: {save_dir} (hash from: {hash_input})")
     if os.path.exists(save_dir):
         shutil.rmtree(save_dir)
     

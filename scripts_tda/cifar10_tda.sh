@@ -2,7 +2,7 @@
 #$ -S /bin/bash
 #$ -cwd
 #$ -j y
-#$ -jc gpu-container_g1.24h
+#$ -jc gpub-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
 #$ -t 1-300
 
@@ -30,7 +30,7 @@ tda_method="$1"
 if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
     obs_noise=1e6
 elif [[ "$tda_method" == "infoloss" ]]; then
-    obs_noise=1e4
+    obs_noise=1e6
 else
     obs_noise=1e-6
 fi

@@ -4,7 +4,7 @@
 #$ -j y
 #$ -jc gpu-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
-#$ -t 1-650
+#$ -t 1-260
 
 # raiden initializations
 . /fefs/opt/dgx/env_set/nvcr-cuda11.8.0-cudnn8-ubuntu20.04.sh
@@ -18,7 +18,7 @@ export ftp_proxy=$MY_PROXY_URL
 
 ###### CHANGE THIS ######
 tda_method="infoloss"
-seed=1071
+seed=${1:-1071}
 SUBSET_SIZE=500
 ##########################
 
@@ -28,7 +28,7 @@ PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"
 
 # Configuration for job array
-N_QUERY=50
+N_QUERY=20 #50
 
 # Calculate obs_noise_index and idx_query from SGE_TASK_ID (convert to 0-based indexing)
 task_index=$((SGE_TASK_ID - 1))

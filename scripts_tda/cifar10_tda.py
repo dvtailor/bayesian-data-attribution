@@ -349,7 +349,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             # Generate obs_noise values starting from start_obs_noise
             current_noise = start_obs_noise
             obs_noise_values = []
-            while current_noise <= 1e6:
+            while current_noise <= 1e9:
                 obs_noise_values.append(current_noise)
                 current_noise *= 10
             

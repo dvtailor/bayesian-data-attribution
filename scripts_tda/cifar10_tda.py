@@ -38,6 +38,7 @@ from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer, com
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
 from my_lib.kroninfluence_utils import ClassificationTask
+from my_lib.repsim import compute_repsim_scores
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -513,6 +514,42 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Selected {len(subset_removal_indices_all)} highest Kroninfluence scoring examples")
         
         return subset_removal_indices_all
+    elif tda_method == 'repsim':
+        print(f"Computing RepSim scores for test example {idx_test}...")
+        
+        # Create CIFAR-10 dataloaders (no augmentation for stable features)
+        batch_size = 512
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,  # No augmentation for RepSim
+            eval_idx=idx_test,  # Only evaluate this specific test example
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        
+        loader_train = loaders['train']
+        loader_target = loaders['test']
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        # Compute RepSim scores using helper function
+        print(f"Computing RepSim scores between training data and test example {idx_test}...")
+        scores = compute_repsim_scores(model, loader_train, loader_target, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Extract scores for our single target (shape should be [1, num_train])
+        target_scores = scores[0, :]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples (highest cosine similarity)
+        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+        subset_removal_indices_all = highest_scoring_indices.tolist()
+        
+        print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples")
+        
+        return subset_removal_indices_all
     else:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
 
@@ -773,7 +810,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence'], 
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")

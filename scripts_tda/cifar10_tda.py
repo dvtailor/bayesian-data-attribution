@@ -106,21 +106,22 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, test_label):
     """
     Get indices for subset removal based on TDA method.
     
     Args:
-        tda_method (str): The TDA method ('random', 'trak')
+        tda_method (str): The TDA method ('random', 'random_cls', 'trak', etc.)
         idx_test (int): Test example index
         max_subset_size (int): Maximum number of indices to return
         seed (int): Random seed
-        model (torch.nn.Module): Trained model (required for 'trak')
-        data_path (str): Path to CIFAR-10 dataset (required for 'trak')
+        model (torch.nn.Module): Trained model (required for some methods)
+        data_path (str): Path to CIFAR-10 dataset (required for some methods)
         proj_max_batch_size (int): Maximum batch size for TRAK projection
         temp_save_dir (str): Temporary directory for saving intermediate files
         obs_noise (float): Starting observation noise for info-gain methods (default: 1e-6)
         kroninfluence_train_batch_size (int): Batch size for kroninfluence per_device_train_batch_size (default: 1024)
+        test_label (int): Test example's class label (required for 'random_cls' method)
     
     Returns:
         list: List of train indices to remove
@@ -129,6 +130,38 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         # For CIFAR-10 training set, there are 50,000 examples
         total_train_examples = 50000
         subset_removal_indices_all = random.sample(range(total_train_examples), max_subset_size)
+        return subset_removal_indices_all
+    elif tda_method == 'random_cls':    
+        print(f"Computing random class-specific selection for test example {idx_test} (class {test_label})...")
+        
+        # Create CIFAR-10 dataloaders to get training data
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            augment=False,  # No augmentation
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        loader_train = loaders['train']
+        
+        # Find all training examples with the same class using the dataset's targets attribute
+        print("Finding training examples with same class...")
+        train_dataset = loader_train.dataset
+        
+        # Direct access to CIFAR10 dataset targets
+        targets = torch.tensor(train_dataset.targets)
+        same_class_indices = torch.where(targets == test_label)[0].tolist()
+        
+        print(f"Found {len(same_class_indices)} training examples with class {test_label}")
+        
+        # Check if we have enough examples of the same class
+        if len(same_class_indices) < max_subset_size:
+            raise ValueError(f"Not enough examples of class {test_label}: found {len(same_class_indices)}, need {max_subset_size}")
+        
+        # Randomly sample from same-class examples
+        subset_removal_indices_all = random.sample(same_class_indices, max_subset_size)
+        
+        print(f"Selected {len(subset_removal_indices_all)} random examples from class {test_label}")
+        
         return subset_removal_indices_all
     elif tda_method in ['trak', 'trak_noq']:
         method_name = "TRAK" if tda_method == 'trak' else "TRAK_noQ"
@@ -709,7 +742,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     print("="*50)
     
     max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
-    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, selected_class)
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
     
@@ -810,7 +843,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'random_cls', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")

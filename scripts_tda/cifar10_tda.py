@@ -20,6 +20,9 @@ from trak import TRAKer
 import warnings
 import json
 import hashlib
+from kronfluence.analyzer import Analyzer, prepare_model
+from kronfluence.arguments import ScoreArguments
+from kronfluence.utils.dataset import DataLoaderKwargs
 
 warnings.filterwarnings('ignore')
 
@@ -34,6 +37,7 @@ from my_lib.train_utils import create_cifar10_loaders, train, set_seed
 from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
+from my_lib.kroninfluence_utils import ClassificationTask
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -101,7 +105,7 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise=1e-6):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size):
     """
     Get indices for subset removal based on TDA method.
     
@@ -115,6 +119,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         proj_max_batch_size (int): Maximum batch size for TRAK projection
         temp_save_dir (str): Temporary directory for saving intermediate files
         obs_noise (float): Starting observation noise for info-gain methods (default: 1e-6)
+        kroninfluence_train_batch_size (int): Batch size for kroninfluence per_device_train_batch_size (default: 1024)
     
     Returns:
         list: List of train indices to remove
@@ -415,6 +420,99 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Selected {len(attributed_indices)} training examples using {tda_method}")
         
         return attributed_indices
+    elif tda_method == 'kroninfluence':
+        print(f"Computing Kroninfluence scores for test example {idx_test}...")
+        
+        # Create CIFAR-10 dataloaders using our existing function
+        batch_size = 128
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,  # No augmentation
+            eval_idx=idx_test,  # Only evaluate this specific test example
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        
+        # Extract datasets from loaders
+        train_dataset = loaders['train'].dataset
+        test_dataset = loaders['test'].dataset
+        
+        # Set up temporary directory for Kroninfluence results
+        # Generate unique hash based on all relevant parameters to avoid path clashes
+        hash_input = f"{tda_method}_{idx_test}_{max_subset_size}_{seed}"
+        unique_hash = hashlib.sha256(hash_input.encode()).hexdigest()[:16]  # Use first 16 chars for brevity
+        save_dir = os.path.join(temp_save_dir, f'tda_{unique_hash}')
+        print(f"Generated unique save directory: {save_dir} (hash from: {hash_input})")
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        # Define task and prepare model for kroninfluence
+        task = ClassificationTask()
+        model = prepare_model(model, task)
+        
+        # Set up analyzer
+        analyzer = Analyzer(
+            analysis_name="cifar10_tda",
+            model=model,
+            task=task,
+            output_dir=save_dir
+        )
+        
+        # Configure parameters for DataLoader
+        num_workers = min(4, os.cpu_count() or 1)  # Safe default used in create_cifar10_loaders()
+        dataloader_kwargs = DataLoaderKwargs(
+            num_workers=num_workers, 
+            pin_memory=True,
+            persistent_workers=(num_workers > 0)
+        )
+        analyzer.set_dataloader_kwargs(dataloader_kwargs)
+
+        # Compute influence factors with explicit smaller batch size to prevent OOM
+        print("Computing Kroninfluence factors...")
+        analyzer.fit_all_factors(
+            factors_name="ekfac",
+            dataset=train_dataset,
+            per_device_batch_size=kroninfluence_train_batch_size,
+            overwrite_output_dir=True,
+        )
+        
+        # Compute pairwise scores for our single test example
+        print("Computing pairwise influence scores...")
+        score_args = ScoreArguments()
+        analyzer.compute_pairwise_scores(
+            scores_name="ekfac_scores",
+            factors_name="ekfac",
+            query_dataset=test_dataset,
+            query_indices=[0],  # Since test_dataset contains only our target test example
+            train_dataset=train_dataset,
+            per_device_query_batch_size=1,
+            per_device_train_batch_size=kroninfluence_train_batch_size,
+            overwrite_output_dir=True,
+        )
+        
+        # Load the scores
+        scores = analyzer.load_pairwise_scores("ekfac_scores")["all_modules"]
+        scores = scores.detach().cpu().numpy()
+        
+        # Clean up temporary directory
+        if os.path.exists(save_dir):
+            shutil.rmtree(save_dir)
+        
+        # Extract scores for our single target (shape should be [1, num_train])
+        target_scores = scores[0, :]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples (most positive influence)
+        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+        subset_removal_indices_all = highest_scoring_indices.tolist()
+        
+        print(f"Selected {len(subset_removal_indices_all)} highest Kroninfluence scoring examples")
+        
+        return subset_removal_indices_all
     else:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
 
@@ -445,7 +543,7 @@ def export_results(result_dict):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_noise):
+def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size):
     
     print(f"Starting CIFAR-10 TDA evaluation with:")
     print(f"  Seed: {seed}")
@@ -480,7 +578,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     model = model.to(memory_format=torch.channels_last).to(device)
     
     print("Training model...")
-    model = train(model, loaders['train'], epochs=24)
+    model = train(model, loaders['train'], epochs=1) # TODO 24
     print("Initial training complete§d!")
     
     # Step 2: Compute logit margins and select test example
@@ -574,7 +672,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     print("="*50)
     
     max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
-    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size)
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
     
@@ -675,7 +773,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='infogain', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss'], 
+    parser.add_argument("--tda_method", type=str, default='kroninfluence', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")
@@ -685,6 +783,8 @@ if __name__ == "__main__":
                         help="Temporary directory for saving intermediate files (default: /dev/shm/)")
     parser.add_argument("--obs_noise", type=float, default=1e-6,
                         help="Starting observation noise for info-gain methods (default: 1e-6)")
+    parser.add_argument("--kroninfluence_train_batch_size", type=int, default=512,
+                        help="Batch size for kroninfluence per_device_train_batch_size (default: 1024)")
     
     args = parser.parse_args()
     main(**vars(args))

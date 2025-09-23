@@ -10,6 +10,7 @@ conda install nvidia::cuda-toolkit=12.6
 conda install numpy scipy matplotlib jupyterlab jupyter_console scikit-learn
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 pip install traker[fast]
+pip install kronfluence
 ```
 
 ### Setup on RAIDEN (Dharmesh's GPU cluster)
@@ -20,6 +21,7 @@ conda install -c conda-forge cudatoolkit=11.8 cudnn
 conda install numpy scipy matplotlib jupyterlab jupyter_console scikit-learn
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
 pip install traker[fast]
+pip install kronfluence
 ```
 
 - GPU container: `nvcr-cuda-11.8.0-ubuntu20.04`

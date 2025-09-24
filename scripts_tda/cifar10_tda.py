@@ -106,7 +106,7 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, test_label):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, test_label, same_class_selection):
     """
     Get indices for subset removal based on TDA method.
     
@@ -122,17 +122,15 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         obs_noise (float): Starting observation noise for info-gain methods (default: 1e-6)
         kroninfluence_train_batch_size (int): Batch size for kroninfluence per_device_train_batch_size (default: 1024)
         test_label (int): Test example's class label (required for 'random_cls' method)
+        same_class_selection (bool): Flag for same class selection logic
     
     Returns:
         list: List of train indices to remove
     """
-    if tda_method == 'random':
-        # For CIFAR-10 training set, there are 50,000 examples
-        total_train_examples = 50000
-        subset_removal_indices_all = random.sample(range(total_train_examples), max_subset_size)
-        return subset_removal_indices_all
-    elif tda_method == 'random_cls':    
-        print(f"Computing random class-specific selection for test example {idx_test} (class {test_label})...")
+    # Extract same-class indices if needed
+    same_class_indices = None
+    if same_class_selection:
+        print(f"Finding training examples with same class as test example {idx_test} (class {test_label})...")
         
         # Create CIFAR-10 dataloaders to get training data
         loaders = create_cifar10_loaders(
@@ -144,7 +142,6 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_train = loaders['train']
         
         # Find all training examples with the same class using the dataset's targets attribute
-        print("Finding training examples with same class...")
         train_dataset = loader_train.dataset
         
         # Direct access to CIFAR10 dataset targets
@@ -156,12 +153,17 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         # Check if we have enough examples of the same class
         if len(same_class_indices) < max_subset_size:
             raise ValueError(f"Not enough examples of class {test_label}: found {len(same_class_indices)}, need {max_subset_size}")
-        
-        # Randomly sample from same-class examples
-        subset_removal_indices_all = random.sample(same_class_indices, max_subset_size)
-        
-        print(f"Selected {len(subset_removal_indices_all)} random examples from class {test_label}")
-        
+    
+    if tda_method == 'random':
+        if same_class_selection:
+            # Randomly sample from same-class examples
+            subset_removal_indices_all = random.sample(same_class_indices, max_subset_size)
+            print(f"Selected {len(subset_removal_indices_all)} random examples from class {test_label}")
+        else:
+            # For CIFAR-10 training set, there are 50,000 examples
+            total_train_examples = 50000
+            subset_removal_indices_all = random.sample(range(total_train_examples), max_subset_size)
+            
         return subset_removal_indices_all
     elif tda_method in ['trak', 'trak_noq']:
         method_name = "TRAK" if tda_method == 'trak' else "TRAK_noQ"
@@ -248,10 +250,17 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         target_scores = scores[:, 0]  # Get scores for the single target
         
         # Get indices of highest scoring training examples
-        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
-        subset_removal_indices_all = highest_scoring_indices.tolist()
-        
-        print(f"Selected {len(subset_removal_indices_all)} highest {method_name} scoring examples")
+        if same_class_selection:
+            # Filter scores to only consider same-class examples
+            same_class_scores = target_scores[same_class_indices]
+            # Get indices within the same-class subset, then map back to original indices
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest {method_name} scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest {method_name} scoring examples")
         
         return subset_removal_indices_all
     elif tda_method in ['infogain', 'infogain_approx', 'infoloss']:
@@ -541,10 +550,17 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         target_scores = scores[0, :]  # Get scores for the single target
         
         # Get indices of highest scoring training examples (most positive influence)
-        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
-        subset_removal_indices_all = highest_scoring_indices.tolist()
-        
-        print(f"Selected {len(subset_removal_indices_all)} highest Kroninfluence scoring examples")
+        if same_class_selection:
+            # Filter scores to only consider same-class examples
+            same_class_scores = target_scores[same_class_indices]
+            # Get indices within the same-class subset, then map back to original indices
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest Kroninfluence scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest Kroninfluence scoring examples")
         
         return subset_removal_indices_all
     elif tda_method == 'repsim':
@@ -577,10 +593,17 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         target_scores = scores[0, :]  # Get scores for the single target
         
         # Get indices of highest scoring training examples (highest cosine similarity)
-        highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
-        subset_removal_indices_all = highest_scoring_indices.tolist()
-        
-        print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples")
+        if same_class_selection:
+            # Filter scores to only consider same-class examples
+            same_class_scores = target_scores[same_class_indices]
+            # Get indices within the same-class subset, then map back to original indices
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples")
         
         return subset_removal_indices_all
     else:
@@ -590,19 +613,26 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
 # --------------------------------------------------------------------------- #
 #  Export results function
 # --------------------------------------------------------------------------- #
-def export_results(result_dict):
+def export_results(result_dict, same_class_selection=False):
     """
     Export results dictionary to JSONL file.
     
     Args:
         result_dict (dict): Dictionary containing all results to export
+        same_class_selection (bool): Flag to determine output filename
     """
     # Create results directory if it doesn't exist
     results_dir = os.path.join(project_root, 'results_tda')
     os.makedirs(results_dir, exist_ok=True)
     
+    # Determine filename based on same_class_selection flag
+    if same_class_selection:
+        filename = 'run_cifar10_tda_cls.jsonl'
+    else:
+        filename = 'run_cifar10_tda.jsonl'
+    
     # Export to JSONL file
-    results_file = os.path.join(results_dir, 'run_cifar10_tda.jsonl')
+    results_file = os.path.join(results_dir, filename)
     with open(results_file, 'a', encoding='utf-8') as f:
         f.write(json.dumps(result_dict) + '\n')
     
@@ -613,7 +643,7 @@ def export_results(result_dict):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size):
+def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, same_class_selection):
     
     print(f"Starting CIFAR-10 TDA evaluation with:")
     print(f"  Seed: {seed}")
@@ -623,6 +653,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
     print(f"  NTK parameterization: {NTK_PARAMETERIZATION}")
     print(f"  Observation noise: {obs_noise}")
+    print(f"  Same class selection: {same_class_selection}")
     
     # Set seed
     set_seed(seed, deterministic=True)
@@ -742,7 +773,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     print("="*50)
     
     max_subset_size = max(SUBSET_SIZE_REMOVAL_LST)
-    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, selected_class)
+    subset_removal_indices_all = get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, kroninfluence_train_batch_size, selected_class, same_class_selection)
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
     
@@ -838,12 +869,12 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     if tda_method != 'random':
         result_dict["proj_dim"] = EMBEDDING_DIM
     
-    export_results(result_dict)
+    export_results(result_dict, same_class_selection)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'random_cls', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")
@@ -855,6 +886,8 @@ if __name__ == "__main__":
                         help="Starting observation noise for info-gain methods (default: 1e-6)")
     parser.add_argument("--kroninfluence_train_batch_size", type=int, default=512,
                         help="Batch size for kroninfluence per_device_train_batch_size (default: 1024)")
+    parser.add_argument("--same_class_selection", action="store_true", default=False,
+                        help="Boolean flag for same class selection (default: False)")
     
     args = parser.parse_args()
     main(**vars(args))

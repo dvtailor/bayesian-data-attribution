@@ -35,11 +35,11 @@ else
     obs_noise=1e-6
 fi
 
-# SEEDS=(1071 6637 3918) # 4420 5251
 SEEDS=(1071 6637 3918 4420 5251)
 
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"
+SAME_CLASS_SELECTION=true
 
 # Configuration for job array
 N_QUERY=100
@@ -56,6 +56,7 @@ echo "SGE_TASK_ID: ${SGE_TASK_ID}"
 echo "tda_method: ${tda_method}"
 echo "seed: ${seed}"
 echo "idx_query: ${idx_query}"
+echo "same_class_selection: ${SAME_CLASS_SELECTION}"
 
 source $HOME/miniconda3/bin/activate tda
 cd $HOME/workspace_new/bayesian-data-attribution/scripts_tda/
@@ -67,6 +68,11 @@ command="python cifar10_tda.py \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \
             --obs_noise=\"${obs_noise}\" \
             --seed=\"${seed}\""
+
+# Add same_class_selection flag if it's set to true
+if [ "$SAME_CLASS_SELECTION" = "true" ]; then
+    command="$command --same_class_selection"
+fi
 echo ${command}
 
 eval $command

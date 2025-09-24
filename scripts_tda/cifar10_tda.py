@@ -285,14 +285,6 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         loader_train = loaders['train']
         loader_target = loaders['test']
         
-        # Get the test label
-        test_label = None
-        for _, labels in loader_target:
-            test_label = labels[0].item()  # Get the first (and only) label
-            break
-        if test_label is None:
-            raise ValueError("Could not determine test label")
-        
         print(f"Test example {idx_test} has label {test_label}")
         
         # Set up temporary directory for TRAK intermediate files
@@ -430,30 +422,43 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         
         # Apply the appropriate attribution method with retry mechanism
         if tda_method == 'infogain':
+            kwargs = {'var_approx': False}
+            if same_class_selection:
+                kwargs['indices_subset'] = same_class_indices
+                print(f"Restricting infogain selection to {len(same_class_indices)} same-class examples (class {test_label})")
             attributed_indices = retry_greedy_optimization(
                 greedy_optimize_obj1_ws,
                 features_train, 
                 test_feature, 
                 max_subset_size,
                 obs_noise,
-                var_approx=False
+                **kwargs
             )
         elif tda_method == 'infogain_approx':
+            kwargs = {'var_approx': True}
+            if same_class_selection:
+                kwargs['indices_subset'] = same_class_indices
+                print(f"Restricting infogain_approx selection to {len(same_class_indices)} same-class examples (class {test_label})")
             attributed_indices = retry_greedy_optimization(
                 greedy_optimize_obj1_ws,
                 features_train, 
                 test_feature, 
                 max_subset_size,
                 obs_noise,
-                var_approx=True
+                **kwargs
             )
         elif tda_method == 'infoloss':
+            kwargs = {}
+            if same_class_selection:
+                kwargs['indices_subset'] = same_class_indices
+                print(f"Restricting infoloss selection to {len(same_class_indices)} same-class examples (class {test_label})")
             attributed_indices = retry_greedy_optimization(
                 greedy_optimize_obj2_ws,
                 features_train, 
                 test_feature, 
                 max_subset_size,
-                obs_noise
+                obs_noise,
+                **kwargs
             )
         
         # Clean up temporary directory

@@ -99,12 +99,13 @@ def tda_mi_obj2_ws(x_train, x_test, indices_train_subset, obs_noise):
     return -f_test_post_all_entropy + f_test_post_entropy_rest
 
 
-def greedy_optimize_obj1_ws(features_train, test_feature, subset_size, obs_noise, var_approx=False):
+def greedy_optimize_obj1_ws(features_train, test_feature, subset_size, obs_noise, var_approx=False, indices_subset=None):
     '''
     This does greedy optimization of Criteria 1:
         argmax{Crit_1} = argmin{Var(f_test | x_train_subset U {x_i})}
     The conditioning on the additional train point is efficiently implemented using Sherman-Morrison formula.
     If var_approx=True, then the linear-response variance correction is used.
+    If indices_subset is provided, selection is restricted to those indices only.
     '''
     greedy_subset_indices = []
 
@@ -131,7 +132,21 @@ def greedy_optimize_obj1_ws(features_train, test_feature, subset_size, obs_noise
             f_test_var_aoi = f_test_var - f_train_rest_test_cov**2 / (f_train_rest_var + obs_noise)
 
         # Find index of train point that minimises f_test_var_aoi
-        min_idx_in_rest = torch.argmin(f_test_var_aoi)
+        if indices_subset is not None:
+            # Restrict selection to indices that are in both remaining_indices and indices_subset
+            indices_subset_tensor = torch.tensor(indices_subset, dtype=torch.long, device=features_train.device)
+            # Find which positions in remaining_indices correspond to indices in indices_subset
+            mask = torch.isin(remaining_indices, indices_subset_tensor)
+            if not mask.any():
+                raise ValueError(f"No valid indices found in intersection of remaining_indices and indices_subset at iteration {k}")
+            # Only consider positions where mask is True
+            valid_objectives = f_test_var_aoi[mask]
+            min_idx_in_valid = torch.argmin(valid_objectives)
+            # Get the position in remaining_indices
+            valid_positions = torch.where(mask)[0]
+            min_idx_in_rest = valid_positions[min_idx_in_valid]
+        else:
+            min_idx_in_rest = torch.argmin(f_test_var_aoi)
         # Map back to original x_train index space
         min_idx_in_original = remaining_indices[min_idx_in_rest]
         greedy_subset_indices.append(min_idx_in_original.item())
@@ -139,11 +154,12 @@ def greedy_optimize_obj1_ws(features_train, test_feature, subset_size, obs_noise
     return greedy_subset_indices
 
 
-def greedy_optimize_obj2_ws(features_train, test_feature, subset_size, obs_noise):
+def greedy_optimize_obj2_ws(features_train, test_feature, subset_size, obs_noise, indices_subset=None):
     '''
     This does greedy optimization of Criteria 2:
         argmax{Crit_2} = argmax{Var(f_test | x_train_rest \ {x_i})}
     The downdate by the removed train point is efficiently implemented using Sherman-Morrison formula.
+    If indices_subset is provided, selection is restricted to those indices only.
     '''
     greedy_subset_indices = []
 
@@ -163,7 +179,21 @@ def greedy_optimize_obj2_ws(features_train, test_feature, subset_size, obs_noise
         f_test_var_loo = f_test_var + f_i_test_cov**2 / (obs_noise - f_i_var)
 
         # Find index of train point that maximises f_test_var_loo
-        max_idx_in_rest = torch.argmax(f_test_var_loo)
+        if indices_subset is not None:
+            # Restrict selection to indices that are in both remaining_indices and indices_subset
+            indices_subset_tensor = torch.tensor(indices_subset, dtype=torch.long, device=features_train.device)
+            # Find which positions in remaining_indices correspond to indices in indices_subset
+            mask = torch.isin(remaining_indices, indices_subset_tensor)
+            if not mask.any():
+                raise ValueError(f"No valid indices found in intersection of remaining_indices and indices_subset at iteration {k}")
+            # Only consider positions where mask is True
+            valid_objectives = f_test_var_loo[mask]
+            max_idx_in_valid = torch.argmax(valid_objectives)
+            # Get the position in remaining_indices
+            valid_positions = torch.where(mask)[0]
+            max_idx_in_rest = valid_positions[max_idx_in_valid]
+        else:
+            max_idx_in_rest = torch.argmax(f_test_var_loo)
         # Map back to original x_train index space
         max_idx_in_original = remaining_indices[max_idx_in_rest]
         greedy_subset_indices.append(max_idx_in_original.item())

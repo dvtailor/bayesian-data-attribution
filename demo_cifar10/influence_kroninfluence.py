@@ -193,6 +193,46 @@ scores = scores.detach().cpu().numpy()
 # CIFAR-10 class names
 cifar10_classes = ['airplane', 'automobile', 'bird', 'cat', 'deer', 'dog', 'frog', 'horse', 'ship', 'truck']
 
+# ---------------------------------------------
+# Diagnostic: Class match analysis for top 1200 train examples
+# ---------------------------------------------
+print("\nDiagnostic: Analyzing class distribution of top 1200 train examples...")
+
+# Get labels from datasets
+train_labels = np.array(train_dataset.targets)
+test_labels = np.array(test_dataset.targets)
+
+# For each test target, analyze the top 1200 train examples
+top_k = 1200
+for i, target_idx in enumerate(target_indices):
+    # Get the class of the current test point
+    test_class = test_labels[target_idx]
+    
+    # Get scores for this test point (row i in scores matrix)
+    test_scores = scores[i]
+    
+    # Get indices of top 1200 train examples by score (descending order for positive influence)
+    top_train_indices = np.argsort(test_scores)[::-1][:top_k]
+    
+    # Get classes of these top train examples
+    top_train_classes = train_labels[top_train_indices]
+    
+    # Count how many match the test class
+    same_class_count = np.sum(top_train_classes == test_class)
+    proportion = same_class_count / top_k
+    
+    print(f"Test point {target_idx} (class: {cifar10_classes[test_class]}):")
+    print(f"  - Top {top_k} train examples: {same_class_count} ({proportion:.1%}) belong to same class")
+    print(f"  - Class distribution in top {top_k}:")
+    
+    # Show distribution across all classes
+    unique_classes, counts = np.unique(top_train_classes, return_counts=True)
+    for cls, count in zip(unique_classes, counts):
+        print(f"    {cifar10_classes[cls]}: {count} ({count/top_k:.1%})")
+    print()
+
+print("Diagnostic complete.\n")
+
 # Load raw CIFAR-10 datasets for visualization (not through FFCV)
 ds_train = torchvision.datasets.CIFAR10(root=os.path.join(project_root, 'data'), download=True, train=True)
 ds_val = torchvision.datasets.CIFAR10(root=os.path.join(project_root, 'data'), download=True, train=False)

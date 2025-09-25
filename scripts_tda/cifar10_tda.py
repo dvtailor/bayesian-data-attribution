@@ -39,6 +39,7 @@ from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
 from my_lib.kroninfluence_utils import ClassificationTask
 from my_lib.repsim import compute_repsim_scores
+from my_lib.tracin import compute_tracin_final_scores_with_margin
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -611,6 +612,50 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples")
         
         return subset_removal_indices_all
+    elif tda_method == 'tracin':
+        print(f"Computing TracIn scores for test example {idx_test}...")
+        
+        # Create CIFAR-10 dataloaders (no augmentation for TracIn)
+        # Use hard-coded batch size of 256 for train_loader as requested
+        batch_size = 256
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,  # No augmentation for TracIn
+            eval_idx=idx_test,  # Only evaluate this specific test example
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        
+        loader_train = loaders['train']
+        loader_target = loaders['test']
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        # Compute TracIn scores using helper function
+        print(f"Computing TracIn scores between training data and test example {idx_test}...")
+        scores = compute_tracin_final_scores_with_margin(model, loader_train, loader_target, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Extract scores for our single target (shape should be [1, num_train])
+        target_scores = scores[0, :]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples (highest TracIn influence)
+        if same_class_selection:
+            # Filter scores to only consider same-class examples
+            same_class_scores = target_scores[same_class_indices]
+            # Get indices within the same-class subset, then map back to original indices
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest TracIn scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]  # Sort descending
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest TracIn scoring examples")
+        
+        return subset_removal_indices_all
     else:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
 
@@ -879,7 +924,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA subset removal evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
-    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim'], 
+    parser.add_argument("--tda_method", type=str, default='random', choices=['random', 'trak', 'trak_noq', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim', 'tracin'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")

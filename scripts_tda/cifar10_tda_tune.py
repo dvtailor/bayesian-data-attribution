@@ -101,7 +101,7 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise=1e-6):
+def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, test_label, same_class_selection):
     """
     Get indices for subset removal based on TDA method.
     
@@ -114,13 +114,42 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
         data_path (str): Path to CIFAR-10 dataset
         proj_max_batch_size (int): Maximum batch size for TRAK projection
         temp_save_dir (str): Temporary directory for saving intermediate files
-        obs_noise (float): Starting observation noise for info-gain methods (default: 1e-6)
+        obs_noise (float): Starting observation noise for info-gain methods
+        test_label (int): Test example's class label (required for same class selection)
+        same_class_selection (bool): Flag for same class selection logic
     
     Returns:
-        list: List of train indices to remove
+        tuple: (list of train indices to remove, final observation noise used)
     """
     if tda_method not in ['infogain', 'infogain_approx', 'infoloss']:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
+        
+    # Extract same-class indices if needed
+    same_class_indices = None
+    if same_class_selection:
+        print(f"Finding training examples with same class as test example {idx_test} (class {test_label})...")
+        
+        # Create CIFAR-10 dataloaders to get training data
+        loaders = create_cifar10_loaders(
+            data_path=data_path,
+            augment=False,  # No augmentation
+            drop_last_train=False,
+            shuffle_train=False
+        )
+        loader_train = loaders['train']
+        
+        # Find all training examples with the same class using the dataset's targets attribute
+        train_dataset = loader_train.dataset
+        
+        # Direct access to CIFAR10 dataset targets
+        targets = torch.tensor(train_dataset.targets)
+        same_class_indices = torch.where(targets == test_label)[0].tolist()
+        
+        print(f"Found {len(same_class_indices)} training examples with class {test_label}")
+        
+        # Check if we have enough examples of the same class
+        if len(same_class_indices) < subset_size:
+            raise ValueError(f"Not enough examples of class {test_label}: found {len(same_class_indices)}, need {subset_size}")
         
     print(f"Computing {tda_method} scores for test example {idx_test}...")
     
@@ -286,30 +315,43 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     
     # Apply the appropriate attribution method with retry mechanism
     if tda_method == 'infogain':
+        kwargs = {'var_approx': False}
+        if same_class_selection:
+            kwargs['indices_subset'] = same_class_indices
+            print(f"Restricting infogain selection to {len(same_class_indices)} same-class examples (class {test_label})")
         attributed_indices, final_obs_noise = retry_greedy_optimization(
             greedy_optimize_obj1_ws,
             features_train, 
             test_feature, 
             subset_size,
             obs_noise,
-            var_approx=False
+            **kwargs
         )
     elif tda_method == 'infogain_approx':
+        kwargs = {'var_approx': True}
+        if same_class_selection:
+            kwargs['indices_subset'] = same_class_indices
+            print(f"Restricting infogain_approx selection to {len(same_class_indices)} same-class examples (class {test_label})")
         attributed_indices, final_obs_noise = retry_greedy_optimization(
             greedy_optimize_obj1_ws,
             features_train, 
             test_feature, 
             subset_size,
             obs_noise,
-            var_approx=True
+            **kwargs
         )
     elif tda_method == 'infoloss':
+        kwargs = {}
+        if same_class_selection:
+            kwargs['indices_subset'] = same_class_indices
+            print(f"Restricting infoloss selection to {len(same_class_indices)} same-class examples (class {test_label})")
         attributed_indices, final_obs_noise = retry_greedy_optimization(
             greedy_optimize_obj2_ws,
             features_train, 
             test_feature, 
             subset_size,
-            obs_noise
+            obs_noise,
+            **kwargs
         )
     
     # Clean up temporary directory
@@ -324,19 +366,26 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
 # --------------------------------------------------------------------------- #
 #  Export results function
 # --------------------------------------------------------------------------- #
-def export_results(result_dict):
+def export_results(result_dict, same_class_selection=False):
     """
     Export results dictionary to JSONL file.
     
     Args:
         result_dict (dict): Dictionary containing all results to export
+        same_class_selection (bool): Flag to determine output filename
     """
     # Create results directory if it doesn't exist
     results_dir = os.path.join(project_root, 'results_tda')
     os.makedirs(results_dir, exist_ok=True)
     
+    # Determine filename based on same_class_selection flag
+    if same_class_selection:
+        filename = 'hyperparam_cifar10_tda_cls.jsonl'
+    else:
+        filename = 'hyperparam_cifar10_tda.jsonl'
+    
     # Export to JSONL file
-    results_file = os.path.join(results_dir, 'hyperparam_cifar10_tda.jsonl')
+    results_file = os.path.join(results_dir, filename)
     with open(results_file, 'a', encoding='utf-8') as f:
         f.write(json.dumps(result_dict) + '\n')
     
@@ -347,7 +396,7 @@ def export_results(result_dict):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_save_dir, obs_noise):
+def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_save_dir, obs_noise, same_class_selection):
     
     print(f"Starting CIFAR-10 TDA hyperparameter tuning with:")
     print(f"  Seed: {seed}")
@@ -357,6 +406,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     print(f"  Projection max batch size: {proj_max_batch_size}")
     print(f"  NTK parameterization: {NTK_PARAMETERIZATION}")
     print(f"  Observation noise: {obs_noise}")
+    print(f"  Same class selection: {same_class_selection}")
     
     # Set seed
     set_seed(seed, deterministic=True)
@@ -460,7 +510,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     
     subset_removal_indices, final_obs_noise = get_subset_removal_indices(
         tda_method, idx_test, subset_size, seed, model, data_path, 
-        proj_max_batch_size, temp_save_dir, obs_noise
+        proj_max_batch_size, temp_save_dir, obs_noise, selected_class, same_class_selection
     )
     
     print(f"Generated {len(subset_removal_indices)} indices for subset removal using {tda_method} method")
@@ -528,7 +578,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
         "proj_dim": EMBEDDING_DIM
     }
     
-    export_results(result_dict)
+    export_results(result_dict, same_class_selection)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CIFAR-10 TDA hyperparameter tuning with delta margin evaluation")
@@ -545,6 +595,8 @@ if __name__ == "__main__":
                         help="Temporary directory for saving intermediate files (default: /home/dharmesh/scratch/)")
     parser.add_argument("--obs_noise", type=float, default=1e-6,
                         help="Starting observation noise for info-gain methods (default: 1e-6)")
+    parser.add_argument("--same_class_selection", action="store_true", default=False,
+                        help="Boolean flag for same class selection (default: False)")
     
     args = parser.parse_args()
     main(**vars(args))

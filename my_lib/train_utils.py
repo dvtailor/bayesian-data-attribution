@@ -227,7 +227,7 @@ def create_loaders(
         # Apply 10% subsampling to FMNIST
         full_train_size = len(train_ds)  # Extract size from actual dataset
         train_rng = np.random.RandomState(seed)
-        subsample_size = int(0.1 * full_train_size)
+        subsample_size = int(0.25 * full_train_size)
         train_indices = train_rng.choice(full_train_size, size=subsample_size, replace=False)
         train_indices = sorted(train_indices)
         train_ds = Subset(train_ds, train_indices)

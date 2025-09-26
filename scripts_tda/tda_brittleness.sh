@@ -28,15 +28,16 @@ tda_method="$1"
 
 # Set obs_noise based on tda_method
 if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
-    obs_noise=1e5 # 1e6
+    obs_noise=1e5
 elif [[ "$tda_method" == "infoloss" ]]; then
-    obs_noise=1e5 # 1e6
+    obs_noise=1e5
 else
     obs_noise=1e-6
 fi
 
 SEEDS=(1071 6637 3918 4420 5251)
 
+DATASET="fmnist"
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"
 SAME_CLASS_SELECTION=true
@@ -61,8 +62,9 @@ echo "same_class_selection: ${SAME_CLASS_SELECTION}"
 source $HOME/miniconda3/bin/activate tda
 cd $HOME/workspace_new/bayesian-data-attribution/scripts_tda/
 
-command="python cifar10_tda.py \
+command="python tda_brittleness.py \
             --tda_method=\"${tda_method}\" \
+            --dataset=\"${DATASET}\" \
             --temp_save_dir=\"${TEMP_SAVE_DIR}\" \
             --idx_query=\"${idx_query}\" \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \

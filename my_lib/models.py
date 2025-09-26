@@ -108,7 +108,7 @@ def construct_mlp_fmnist(num_inputs=784, num_classes=10):
     
     Returns:
         torch.nn.Sequential: MLP model with Flatten -> Linear(num_inputs, 512) -> ReLU -> 
-                           Linear(512, 256) -> ReLU -> Linear(256, num_classes)
+                           Linear(512, 256) -> ReLU -> Flatten -> Linear(256, num_classes)
                            All layers have bias=False
     """
     model = nn.Sequential(
@@ -117,6 +117,7 @@ def construct_mlp_fmnist(num_inputs=784, num_classes=10):
         nn.ReLU(),
         nn.Linear(512, 256, bias=False),
         nn.ReLU(),
+        nn.Flatten(),  # Add Flatten layer before final Linear for RepSim compatibility
         nn.Linear(256, num_classes, bias=False),
     )
     

@@ -94,6 +94,42 @@ def conv_bn(channels_in, channels_out, kernel_size=3, stride=1, padding=1, group
     )
 
 
+def construct_mlp_fmnist(num_inputs=784, num_classes=10):
+    """
+    Construct MLP architecture for Fashion-MNIST.
+    
+    Architecture matches the original construct_mlp from logix-project but uses
+    the same initialization as the MLP class in this file. The original set_seed()
+    call has been removed.
+    
+    Args:
+        num_inputs (int): Number of input features (default: 784 for 28x28 images)
+        num_classes (int): Number of output classes (default: 10)
+    
+    Returns:
+        torch.nn.Sequential: MLP model with Flatten -> Linear(num_inputs, 512) -> ReLU -> 
+                           Linear(512, 256) -> ReLU -> Linear(256, num_classes)
+                           All layers have bias=False
+    """
+    model = nn.Sequential(
+        nn.Flatten(),
+        nn.Linear(num_inputs, 512, bias=False),
+        nn.ReLU(),
+        nn.Linear(512, 256, bias=False),
+        nn.ReLU(),
+        nn.Linear(256, num_classes, bias=False),
+    )
+    
+    # Apply the same initialization as MLP class (weights only, since bias=False)
+    def _initialize_weights(module):
+        if isinstance(module, nn.Linear):
+            # Kaiming initialization for weights; std = sqrt(2/fan_in)
+            init.kaiming_normal_(module.weight, mode='fan_in', nonlinearity='relu')
+    
+    model.apply(_initialize_weights)
+    return model
+
+
 def construct_rn9(num_classes=10):
     """
     Construct ResNet9 architecture for CIFAR-10.

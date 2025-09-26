@@ -28,7 +28,11 @@ tda_method="$1"
 
 SEEDS=(1071 6637 3918)  # First 3 seeds from tda_brittleness.sh
 OBS_NOISE=(1e-6 1e-5 1e-4 1e-3 1e-2 1e-1 1e0 1e1 1e2 1e3 1e4 1e5 1e6)
-SUBSET_SIZE=500
+if [ "$DATASET" = "fmnist" ]; then
+    SUBSET_SIZE=150
+else
+    SUBSET_SIZE=500
+fi
 
 DATASET="fmnist"
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes

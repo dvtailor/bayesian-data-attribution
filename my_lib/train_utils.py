@@ -16,6 +16,11 @@ from tqdm.auto import tqdm
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
 CIFAR10_STD  = (0.2023, 0.1994, 0.2010)
 
+# Fashion-MNIST normalization constants (grayscale)
+# Values from: https://github.com/logix-project/logix/blob/f576318d16818cd83de642ac29fbbab20d873368/examples/mnist/utils.py#L79
+FMNIST_MEAN = 0.2860
+FMNIST_STD = 0.3530
+
 
 def set_seed(seed, deterministic=False):
     os.environ["PYTHONHASHSEED"] = str(seed)
@@ -97,7 +102,8 @@ class EpochPermutationSampler(Sampler[int]):
         return self.num_samples
 
 
-def create_cifar10_loaders(
+def create_loaders(
+    ds_name: str,
     data_path: str = "./data",
     batch_size: int = 512,
     test_bs: Optional[int] = None,
@@ -112,18 +118,23 @@ def create_cifar10_loaders(
     seed_test_split: int = 0
 ) -> Dict[str, DataLoader]:
     """
-    Create CIFAR-10 train/test DataLoaders with:
+    Create train/test DataLoaders with:
       - stable per-epoch shuffling (even under ablations),
       - optional deterministic, index-aware augmentations,
       - optional test subset via eval_idx (applied to both test partitions),
       - test set partitioning for hyperparameter tuning (split ratio fixed at 0.5).
 
     Args:
+        ds_name: Name of the dataset to load (currently only 'cifar10' is supported)
         seed_test_split: Seed for test set partitioning (default: 0)
         eval_idx: If specified, index within the partitioned test sets.
                  Applied to both main test loader and test_hyperparam loader.
         Other args are the same as the old LoaderConfig fields.
     """ 
+    # Validate dataset name
+    if ds_name not in ['cifar10', 'fmnist']:
+        raise ValueError(f"Only 'cifar10' and 'fmnist' datasets are currently supported, got '{ds_name}'")
+    
     # NB: should add a check that shuffle_train is not True when train_examples_remove is not None
     if num_workers is None:
         num_workers = min(4, os.cpu_count() or 1)  # safe default
@@ -131,17 +142,25 @@ def create_cifar10_loaders(
     # Fixed test split ratio
     test_split = 0.5
 
-    # --- Base datasets ---
-    train_base = torchvision.datasets.CIFAR10(
-        root=data_path, train=True, download=True, transform=None
-    )
-    test_transform = torchvision.transforms.Compose([
-        torchvision.transforms.ToTensor(),
-        torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
-    ])
-    test_base = torchvision.datasets.CIFAR10(
-        root=data_path, train=False, download=True, transform=test_transform
-    )
+    # --- Dataset setup ---
+    if ds_name == 'cifar10':
+        test_transform = torchvision.transforms.Compose([
+            torchvision.transforms.ToTensor(),
+            torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
+        ])
+        test_base = torchvision.datasets.CIFAR10(
+            root=data_path, train=False, download=True, transform=test_transform
+        )
+        mean_vals, std_vals = CIFAR10_MEAN, CIFAR10_STD
+    elif ds_name == 'fmnist':
+        test_transform = torchvision.transforms.Compose([
+            torchvision.transforms.ToTensor(),
+            torchvision.transforms.Normalize((FMNIST_MEAN,), (FMNIST_STD,)),
+        ])
+        test_base = torchvision.datasets.FashionMNIST(
+            root=data_path, train=False, download=True, transform=test_transform
+        )
+        mean_vals, std_vals = (FMNIST_MEAN,), (FMNIST_STD,)
 
     # Partition test set for hyperparameter tuning
     test_size = len(test_base)
@@ -179,29 +198,44 @@ def create_cifar10_loaders(
     test_hyperparam_ds: Dataset = torch.utils.data.Subset(test_base, test_indices_hyperparam)
 
     # --- Train dataset (augs) ---
-    if augment:
-        train_transform = torchvision.transforms.Compose([
-            torchvision.transforms.RandomCrop(32, padding=4),
-            torchvision.transforms.RandomHorizontalFlip(),
-            torchvision.transforms.ToTensor(),
-            torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
-        ])
+    if ds_name == 'cifar10':
+        if augment:
+            train_transform = torchvision.transforms.Compose([
+                torchvision.transforms.RandomCrop(32, padding=4),
+                torchvision.transforms.RandomHorizontalFlip(),
+                torchvision.transforms.ToTensor(),
+                torchvision.transforms.Normalize(mean_vals, std_vals),
+            ])
+        else:
+            train_transform = torchvision.transforms.Compose([
+                torchvision.transforms.ToTensor(),
+                torchvision.transforms.Normalize(mean_vals, std_vals),
+            ])
         train_ds = torchvision.datasets.CIFAR10(
-            root=data_path, train=True, download=False, transform=train_transform
+            root=data_path, train=True, download=True, transform=train_transform
         )
-    else:
+    elif ds_name == 'fmnist':
+        # FMNIST does not support augmentation
         train_transform = torchvision.transforms.Compose([
             torchvision.transforms.ToTensor(),
-            torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
+            torchvision.transforms.Normalize(mean_vals, std_vals),
         ])
-        train_ds = torchvision.datasets.CIFAR10(
-            root=data_path, train=True, download=False, transform=train_transform
+        train_ds = torchvision.datasets.FashionMNIST(
+            root=data_path, train=True, download=True, transform=train_transform
         )
+        
+        # Apply 10% subsampling to FMNIST
+        full_train_size = len(train_ds)  # Extract size from actual dataset
+        train_rng = np.random.RandomState(seed)
+        subsample_size = int(0.1 * full_train_size)
+        train_indices = train_rng.choice(full_train_size, size=subsample_size, replace=False)
+        train_indices = sorted(train_indices)
+        train_ds = Subset(train_ds, train_indices)
 
     # --- Sampler with stable epoch permutations + ablation filtering ---
     remove_set = set(map(int, train_examples_remove or []))
     train_sampler = EpochPermutationSampler(
-        num_samples=len(train_base),
+        num_samples=len(train_ds),
         num_epochs=num_epochs,
         seed=seed,
         remove_set=remove_set if len(remove_set) > 0 else None,

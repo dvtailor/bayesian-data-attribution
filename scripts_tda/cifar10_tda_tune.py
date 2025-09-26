@@ -31,7 +31,7 @@ if project_root not in sys.path:
 
 # Local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders, train, set_seed
+from my_lib.train_utils import create_loaders, train, set_seed
 from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
@@ -130,7 +130,7 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
         print(f"Finding training examples with same class as test example {idx_test} (class {test_label})...")
         
         # Create CIFAR-10 dataloaders to get training data
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             augment=False,  # No augmentation
             drop_last_train=False,
@@ -158,7 +158,7 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     
     # Get test label to determine which logit to compute features for
     batch_size = 128
-    loaders = create_cifar10_loaders(
+    loaders = create_loaders('cifar10',
         data_path=data_path,
         batch_size=batch_size,
         augment=False,  # No augmentation
@@ -419,7 +419,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     
     # Create data loaders for initial training
     data_path = os.path.join(project_root, 'data')
-    loaders = create_cifar10_loaders(
+    loaders = create_loaders('cifar10',
         data_path=data_path,
         batch_size=512,
         seed=seed,
@@ -519,7 +519,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     print(f"\nRetraining with subset size {subset_size} removed...")
     
     # Create new data loaders excluding these indices and targeting our test example
-    loaders_subset = create_cifar10_loaders(
+    loaders_subset = create_loaders('cifar10',
         data_path=data_path,
         batch_size=512,
         train_examples_remove=subset_removal_indices,

@@ -26,7 +26,7 @@ if project_root not in sys.path:
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders, set_seed
+from my_lib.train_utils import create_loaders, set_seed
 from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization #, SumOfLogitsModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 # from my_lib.nn import convert_to_ntk
@@ -46,7 +46,7 @@ set_seed(seed, deterministic=True)
 
 # Create FFCV dataloaders for info-gain
 batch_size = 128
-loaders = create_cifar10_loaders(
+loaders = create_loaders('cifar10',
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
     augment=False,  # No augmentation for info-gain computation

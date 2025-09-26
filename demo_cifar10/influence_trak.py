@@ -19,7 +19,7 @@ from trak import TRAKer
 warnings.filterwarnings('ignore')
 
 # FFCV imports (minimal since we use train_utils)
-# All FFCV functionality now handled by train_utils.create_cifar10_loaders
+# All FFCV functionality now handled by train_utils.create_loaders
 
 project_root = str(Path(__file__).parent.parent)
 if project_root not in sys.path:
@@ -28,7 +28,7 @@ if project_root not in sys.path:
 # local imports
 from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders, set_seed
+from my_lib.train_utils import create_loaders, set_seed
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -39,7 +39,7 @@ proj_dim = 20480 # 4096
 
 # Create FFCV dataloaders for TRAK
 batch_size = 128
-loaders = create_cifar10_loaders(
+loaders = create_loaders('cifar10',
     data_path=os.path.join(project_root, 'data'),
     batch_size=batch_size,
     augment=False,  # No augmentation for TRAK

@@ -33,7 +33,7 @@ if project_root not in sys.path:
 
 # Local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_cifar10_loaders, train, set_seed
+from my_lib.train_utils import create_loaders, train, set_seed
 from my_lib.trak_extensions import finalize_scores_noQ, CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
@@ -134,7 +134,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Finding training examples with same class as test example {idx_test} (class {test_label})...")
         
         # Create CIFAR-10 dataloaders to get training data
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             augment=False,  # No augmentation
             drop_last_train=False,
@@ -173,7 +173,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         # Create FFCV dataloaders for TRAK (no augmentation, float32)
         # We need to create a loader that contains only our target test example
         batch_size = 128
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             batch_size=batch_size,
             augment=False,  # No augmentation for TRAK
@@ -274,7 +274,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         # Get test label to determine which logit to compute features for
         # We need to get the test label first
         batch_size = 128
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             batch_size=batch_size,
             augment=False,  # No augmentation
@@ -474,7 +474,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         
         # Create CIFAR-10 dataloaders using our existing function
         batch_size = 128
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             batch_size=batch_size,
             augment=False,  # No augmentation
@@ -513,7 +513,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         )
         
         # Configure parameters for DataLoader
-        num_workers = min(4, os.cpu_count() or 1)  # Safe default used in create_cifar10_loaders()
+        num_workers = min(4, os.cpu_count() or 1)  # Safe default used in create_loaders()
         dataloader_kwargs = DataLoaderKwargs(
             num_workers=num_workers, 
             pin_memory=True,
@@ -574,7 +574,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         
         # Create CIFAR-10 dataloaders (no augmentation for stable features)
         batch_size = 512
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             batch_size=batch_size,
             augment=False,  # No augmentation for RepSim
@@ -618,7 +618,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         # Create CIFAR-10 dataloaders (no augmentation for TracIn)
         # Use hard-coded batch size of 256 for train_loader as requested
         batch_size = 256
-        loaders = create_cifar10_loaders(
+        loaders = create_loaders('cifar10',
             data_path=data_path,
             batch_size=batch_size,
             augment=False,  # No augmentation for TracIn
@@ -716,7 +716,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     
     # Create data loaders for initial training
     data_path = os.path.join(project_root, 'data')
-    loaders = create_cifar10_loaders(
+    loaders = create_loaders('cifar10',
         data_path=data_path,
         batch_size=512,
         seed=seed,
@@ -840,7 +840,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
         subset_indices = subset_removal_indices_all[:k]
         
         # Create new data loaders excluding these indices and targeting our test example
-        loaders_subset = create_cifar10_loaders(
+        loaders_subset = create_loaders('cifar10',
             data_path=data_path,
             batch_size=512,
             train_examples_remove=subset_indices,

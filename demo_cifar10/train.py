@@ -17,7 +17,7 @@ from tqdm.auto import tqdm
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import set_seed, create_cifar10_loaders, train
+from my_lib.train_utils import set_seed, create_loaders, train
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -28,7 +28,8 @@ set_seed(seed, deterministic=True)
 start_time = time.time()
 
 # Create data loaders using helper function
-loaders = create_cifar10_loaders(
+loaders = create_loaders(
+    ds_name='cifar10',
     data_path=os.path.join(project_root, 'data'),
     batch_size=512,
     seed=seed,

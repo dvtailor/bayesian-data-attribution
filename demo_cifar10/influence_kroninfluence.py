@@ -33,7 +33,7 @@ if project_root not in sys.path:
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import CIFAR10_MEAN, CIFAR10_STD, create_cifar10_loaders, set_seed
+from my_lib.train_utils import CIFAR10_MEAN, CIFAR10_STD, create_loaders, set_seed
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 seed = 0
@@ -159,7 +159,7 @@ analyzer = Analyzer(
 )
 
 # Configure parameters for DataLoader.
-num_workers = min(4, os.cpu_count() or 1)  # safe default used in create_cifar10_loaders()
+num_workers = min(4, os.cpu_count() or 1)  # safe default used in create_loaders()
 dataloader_kwargs = DataLoaderKwargs(
     num_workers=num_workers, 
     pin_memory=True,

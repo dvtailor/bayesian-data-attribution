@@ -729,7 +729,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
     model = model.to(memory_format=torch.channels_last).to(device)
     
     print("Training model...")
-    model = train(model, loaders['train'], epochs=24)
+    model = train('cifar10', model, loaders['train'], epochs=24)
     print("Initial training complete§d!")
     
     # Step 2: Compute logit margins and select test example
@@ -855,7 +855,7 @@ def main(seed, tda_method, idx_query, proj_max_batch_size, temp_save_dir, obs_no
         model_subset = construct_rn9()
         reset_model_to_init(model_subset, init_state)
         model_subset = model_subset.to(memory_format=torch.channels_last).to(device)
-        model_subset = train(model_subset, loaders_subset['train'], epochs=24)
+        model_subset = train('cifar10', model_subset, loaders_subset['train'], epochs=24)
         
         # Test on the selected test example using the single-example test loader
         model_subset.eval()

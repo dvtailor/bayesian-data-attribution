@@ -279,7 +279,7 @@ def create_loaders(
     return {"train": train_loader, "test": test_loader, "test_hyperparam": test_hyperparam_loader}
 
 
-def train(model, train_loader, epochs=24, device='cuda', set_epoch=True):
+def train_cifar10(model, train_loader, epochs=24, device='cuda', set_epoch=True):
     """
     Trains a resnet9; configuration taken from FFCV CIFAR-10 demonstration
     https://docs.ffcv.io/ffcv_examples/cifar10.html
@@ -325,6 +325,74 @@ def train(model, train_loader, epochs=24, device='cuda', set_epoch=True):
             scheduler.step()
     
     return model
+
+
+def train_fmnist(model, train_loader, epochs=20, device='cuda', set_epoch=True):
+    """
+    Trains a model on Fashion-MNIST dataset.
+    Configuration based on paper: SGDm for 20 epochs with batch size 64, 
+    learning rate 3e-2, and weight decay 1e-3.
+    
+    Args:
+        model: PyTorch model to train
+        train_loader: Training data loader
+        epochs: Number of training epochs (default: 20)
+        device: Device to train on (default: 'cuda')
+        set_epoch: Whether to call set_epoch on the sampler (default: True)
+    
+    Returns:
+        model: The trained model (modified in-place)
+    """
+    model.to(device)
+    # SGD with momentum (SGDm) as specified in the paper
+    opt = SGD(model.parameters(), lr=3e-2, momentum=0.9, weight_decay=1e-3)
+    
+    # No learning rate scheduling - constant learning rate as specified
+    scaler = GradScaler('cuda')
+    loss_fn = CrossEntropyLoss(label_smoothing=0.)
+
+    model.train()
+    for epoch in range(epochs):
+        if set_epoch:
+            train_loader.sampler.set_epoch(epoch)
+        
+        for ims, labs in tqdm(train_loader, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
+            ims = ims.to(device, non_blocking=True)
+            labs = labs.to(device, non_blocking=True)
+
+            opt.zero_grad(set_to_none=True)
+            with autocast(device):
+                out = model(ims)
+                loss = loss_fn(out, labs)
+
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+    
+    return model
+
+
+def train(ds_name, model, train_loader, epochs, device='cuda', set_epoch=True):
+    """
+    Generic training function that dispatches to dataset-specific training functions.
+    
+    Args:
+        ds_name: Name of the dataset ('cifar10' or 'fmnist' supported)
+        model: PyTorch model to train
+        train_loader: Training data loader
+        epochs: Number of training epochs (default: 24)
+        device: Device to train on (default: 'cuda')
+        set_epoch: Whether to call set_epoch on the sampler (default: True)
+    
+    Returns:
+        model: The trained model (modified in-place)
+    """
+    if ds_name == 'cifar10':
+        return train_cifar10(model, train_loader, epochs, device, set_epoch)
+    elif ds_name == 'fmnist':
+        return train_fmnist(model, train_loader, epochs, device, set_epoch)
+    else:
+        raise ValueError(f"Unsupported dataset: {ds_name}. Currently only 'cifar10' and 'fmnist' are supported.")
 
 
 def create_binary_cifar10_dataloaders(batch_size=32, batch_size_test=None, shuffle_train=True, flatten_inputs=True, num_workers=None, data_dir='data'):

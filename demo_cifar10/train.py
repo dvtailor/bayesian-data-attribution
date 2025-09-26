@@ -40,7 +40,7 @@ model = construct_rn9()
 model = model.to(memory_format=torch.channels_last).to(device)
 
 # Train the model using the helper function
-model = train(model, loaders['train'], epochs=24)
+model = train('cifar10', model, loaders['train'], epochs=24)
 
 model.eval()
 with torch.no_grad():

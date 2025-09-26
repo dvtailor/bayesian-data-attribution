@@ -348,7 +348,6 @@ def train_fmnist(model, train_loader, epochs=20, device='cuda', set_epoch=True):
     opt = SGD(model.parameters(), lr=3e-2, momentum=0.9, weight_decay=1e-3)
     
     # No learning rate scheduling - constant learning rate as specified
-    scaler = GradScaler('cuda')
     loss_fn = CrossEntropyLoss(label_smoothing=0.)
 
     model.train()
@@ -361,13 +360,11 @@ def train_fmnist(model, train_loader, epochs=20, device='cuda', set_epoch=True):
             labs = labs.to(device, non_blocking=True)
 
             opt.zero_grad(set_to_none=True)
-            with autocast(device):
-                out = model(ims)
-                loss = loss_fn(out, labs)
+            out = model(ims)
+            loss = loss_fn(out, labs)
 
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
+            loss.backward()
+            opt.step()
     
     return model
 

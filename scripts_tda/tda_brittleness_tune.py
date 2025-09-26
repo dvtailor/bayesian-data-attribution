@@ -9,6 +9,7 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
 import argparse
 import sys
+import math
 from pathlib import Path
 import torch
 import torch.nn as nn
@@ -30,7 +31,7 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # Local imports
-from my_lib.models import construct_rn9
+from my_lib.models import construct_rn9, construct_mlp_fmnist
 from my_lib.train_utils import create_loaders, train, set_seed
 from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
@@ -101,17 +102,18 @@ def compute_logit_margins(logits, labels):
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, test_label, same_class_selection):
+def get_subset_removal_indices(dataset, tda_method, idx_test, subset_size, seed, model, data_path, proj_max_batch_size, temp_save_dir, obs_noise, test_label, same_class_selection):
     """
     Get indices for subset removal based on TDA method.
     
     Args:
+        dataset (str): Dataset name ('cifar10' or 'fmnist')
         tda_method (str): The TDA method ('infogain', 'infogain_approx', 'infoloss')
         idx_test (int): Test example index
         subset_size (int): Number of indices to return
         seed (int): Random seed
         model (torch.nn.Module): Trained model
-        data_path (str): Path to CIFAR-10 dataset
+        data_path (str): Path to dataset
         proj_max_batch_size (int): Maximum batch size for TRAK projection
         temp_save_dir (str): Temporary directory for saving intermediate files
         obs_noise (float): Starting observation noise for info-gain methods
@@ -129,20 +131,29 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     if same_class_selection:
         print(f"Finding training examples with same class as test example {idx_test} (class {test_label})...")
         
-        # Create CIFAR-10 dataloaders to get training data
-        loaders = create_loaders('cifar10',
+        # Create dataloaders to get training data
+        loaders = create_loaders(dataset,
             data_path=data_path,
             augment=False,  # No augmentation
             drop_last_train=False,
-            shuffle_train=False
+            shuffle_train=False,
+            seed=seed
         )
         loader_train = loaders['train']
         
-        # Find all training examples with the same class using the dataset's targets attribute
-        train_dataset = loader_train.dataset
+        # Find all training examples with the same class
         
-        # Direct access to CIFAR10 dataset targets
-        targets = torch.tensor(train_dataset.targets)
+        # For fmnist, we need to iterate over the loader since it's a Subset
+        if dataset == "fmnist":
+            targets = []
+            for _, labels in loader_train:
+                targets.extend(labels.tolist())
+            targets = torch.tensor(targets)
+        else:
+            train_dataset = loader_train.dataset
+            # Direct access to CIFAR10 dataset targets
+            targets = torch.tensor(train_dataset.targets)
+        
         same_class_indices = torch.where(targets == test_label)[0].tolist()
         
         print(f"Found {len(same_class_indices)} training examples with class {test_label}")
@@ -158,13 +169,14 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     
     # Get test label to determine which logit to compute features for
     batch_size = 128
-    loaders = create_loaders('cifar10',
+    loaders = create_loaders(dataset,
         data_path=data_path,
         batch_size=batch_size,
         augment=False,  # No augmentation
         eval_idx=idx_test,  # Only evaluate this specific test example
         drop_last_train=False,
-        shuffle_train=False
+        shuffle_train=False,
+        seed=seed
     )
     
     loader_train = loaders['train']
@@ -193,7 +205,10 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
     # Apply NTK parameterization if enabled for info-gain methods
     if NTK_PARAMETERIZATION:
         print("Applying NTK parameterization for info-gain method...")
-        model = convert_to_ntk(model, std_w=1.0, std_b=1.0)
+        if dataset == "fmnist":
+            model = convert_to_ntk(model, std_w=math.sqrt(2), std_b=1.0)
+        else:
+            model = convert_to_ntk(model, std_w=1.0, std_b=1.0)
     
     # Ensure model is in eval mode and float32 precision
     model.eval()
@@ -366,11 +381,12 @@ def get_subset_removal_indices(tda_method, idx_test, subset_size, seed, model, d
 # --------------------------------------------------------------------------- #
 #  Export results function
 # --------------------------------------------------------------------------- #
-def export_results(result_dict, same_class_selection=False):
+def export_results(dataset, result_dict, same_class_selection=False):
     """
     Export results dictionary to JSONL file.
     
     Args:
+        dataset (str): Dataset name to include in filename
         result_dict (dict): Dictionary containing all results to export
         same_class_selection (bool): Flag to determine output filename
     """
@@ -378,11 +394,11 @@ def export_results(result_dict, same_class_selection=False):
     results_dir = os.path.join(project_root, 'results_tda')
     os.makedirs(results_dir, exist_ok=True)
     
-    # Determine filename based on same_class_selection flag
+    # Determine filename based on same_class_selection flag and dataset
     if same_class_selection:
-        filename = 'hyperparam_cifar10_tda_cls.jsonl'
+        filename = f'hyperparam_{dataset}_tda_cls.jsonl'
     else:
-        filename = 'hyperparam_cifar10_tda.jsonl'
+        filename = f'hyperparam_{dataset}_tda.jsonl'
     
     # Export to JSONL file
     results_file = os.path.join(results_dir, filename)
@@ -396,9 +412,10 @@ def export_results(result_dict, same_class_selection=False):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_save_dir, obs_noise, same_class_selection):
+def main(dataset, seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_save_dir, obs_noise, same_class_selection):
     
-    print(f"Starting CIFAR-10 TDA hyperparameter tuning with:")
+    print(f"Starting {dataset.upper()} TDA hyperparameter tuning with:")
+    print(f"  Dataset: {dataset}")
     print(f"  Seed: {seed}")
     print(f"  TDA method: {tda_method}")
     print(f"  Query index rank: {idx_query}")
@@ -412,27 +429,38 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     set_seed(seed, deterministic=True)
     print(f"Random seed set to {seed}")
     
-    # Step 1: Train ResNet9 on CIFAR-10
+    # Step 1: Train model on dataset
     print("\n" + "="*50)
-    print("STEP 1: Training ResNet9 on CIFAR-10")
-    print("="*50)
+    if dataset == "cifar10":
+        print("STEP 1: Training ResNet9 on CIFAR-10")
+        batch_size = 512
+        epochs = 24
+    else:
+        print("STEP 1: Training MLP on Fashion-MNIST")
+        batch_size = 64
+        epochs = 20
     
     # Create data loaders for initial training
     data_path = os.path.join(project_root, 'data')
-    loaders = create_loaders('cifar10',
+    loaders = create_loaders(dataset,
         data_path=data_path,
-        batch_size=512,
+        batch_size=batch_size,
         seed=seed,
-        num_epochs=24
+        num_epochs=epochs
     )
     
     # Construct and train model
-    model = construct_rn9()
+    if dataset == "cifar10":
+        model = construct_rn9()
+        model = model.to(memory_format=torch.channels_last).to(device)
+    else:
+        model = construct_mlp_fmnist()
+        model = model.to(device)
+    
     init_state = capture_init_state(model)
-    model = model.to(memory_format=torch.channels_last).to(device)
     
     print("Training model...")
-    model = train('cifar10', model, loaders['train'], epochs=24)
+    model = train(dataset, model, loaders['train'], epochs=epochs)
     print("Initial training completed!")
     
     # Step 2: Compute logit margins and select test example
@@ -491,15 +519,23 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     selected_margin_before = all_margins[idx_test]
     selected_class = all_labels[idx_test]
     
-    # CIFAR-10 class names
-    cifar10_classes = [
-        'airplane', 'automobile', 'bird', 'cat', 'deer', 
-        'dog', 'frog', 'horse', 'ship', 'truck'
-    ]
+    # Class names for different datasets
+    if dataset == "cifar10":
+        class_names = [
+            'airplane', 'automobile', 'bird', 'cat', 'deer', 
+            'dog', 'frog', 'horse', 'ship', 'truck'
+        ]
+    elif dataset == "fmnist":
+        class_names = [
+            'T-shirt/top', 'Trouser', 'Pullover', 'Dress', 'Coat',
+            'Sandal', 'Shirt', 'Sneaker', 'Bag', 'Ankle boot'
+        ]
+    else:
+        raise ValueError(f"Unsupported dataset: {dataset}")
     
     print(f"\nSelected test example:")
     print(f"  Test index: {idx_test}")
-    print(f"  Class: {selected_class} ({cifar10_classes[selected_class]})")
+    print(f"  Class: {selected_class} ({class_names[selected_class]})")
     print(f"  Original logit margin: {selected_margin_before:.4f}")
     print(f"  Rank (idx_query): {idx_query}")
     
@@ -509,7 +545,7 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     print("="*50)
     
     subset_removal_indices, final_obs_noise = get_subset_removal_indices(
-        tda_method, idx_test, subset_size, seed, model, data_path, 
+        dataset, tda_method, idx_test, subset_size, seed, model, data_path, 
         proj_max_batch_size, temp_save_dir, obs_noise, selected_class, same_class_selection
     )
     
@@ -519,20 +555,25 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
     print(f"\nRetraining with subset size {subset_size} removed...")
     
     # Create new data loaders excluding these indices and targeting our test example
-    loaders_subset = create_loaders('cifar10',
+    loaders_subset = create_loaders(dataset,
         data_path=data_path,
-        batch_size=512,
+        batch_size=batch_size,
         train_examples_remove=subset_removal_indices,
         eval_idx=idx_test,
         seed=seed,
-        num_epochs=24
+        num_epochs=epochs
     )
     
     # Create and train new model
-    model_subset = construct_rn9()
+    if dataset == "cifar10":
+        model_subset = construct_rn9()
+        model_subset = model_subset.to(memory_format=torch.channels_last).to(device)
+    else:
+        model_subset = construct_mlp_fmnist()
+        model_subset = model_subset.to(device)
+    
     reset_model_to_init(model_subset, init_state)
-    model_subset = model_subset.to(memory_format=torch.channels_last).to(device)
-    model_subset = train('cifar10', model_subset, loaders_subset['train'], epochs=24)
+    model_subset = train(dataset, model_subset, loaders_subset['train'], epochs=epochs)
     
     # Test on the selected test example using the single-example test loader
     model_subset.eval()
@@ -554,8 +595,8 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
             true_label = test_label.item()
             is_correct = (prediction == true_label)
             
-            print(f"  Prediction after removal: {prediction} ({cifar10_classes[prediction]})")
-            print(f"  True label: {true_label} ({cifar10_classes[true_label]})")
+            print(f"  Prediction after removal: {prediction} ({class_names[prediction]})")
+            print(f"  True label: {true_label} ({class_names[true_label]})")
             print(f"  Correct classification: {is_correct}")
             print(f"  Logit margin after removal: {margin_after:.4f}")
             break
@@ -578,10 +619,12 @@ def main(seed, tda_method, idx_query, subset_size, proj_max_batch_size, temp_sav
         "proj_dim": EMBEDDING_DIM
     }
     
-    export_results(result_dict, same_class_selection)
+    export_results(dataset, result_dict, same_class_selection)
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="CIFAR-10 TDA hyperparameter tuning with delta margin evaluation")
+    parser = argparse.ArgumentParser(description="TDA hyperparameter tuning with delta margin evaluation for CIFAR-10 and Fashion-MNIST")
+    parser.add_argument("--dataset", type=str, default="cifar10", choices=["cifar10", "fmnist"],
+                        help="Dataset to use (default: cifar10)")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
     parser.add_argument("--tda_method", type=str, default='infoloss', choices=['infogain', 'infogain_approx', 'infoloss'], 
                         help="TDA method to use")

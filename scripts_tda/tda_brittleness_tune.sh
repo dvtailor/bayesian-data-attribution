@@ -2,7 +2,7 @@
 #$ -S /bin/bash
 #$ -cwd
 #$ -j y
-#$ -jc gpub-container_g1.24h
+#$ -jc gpu-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
 #$ -t 1-975
 
@@ -26,10 +26,11 @@ fi
 # Get tda_method from command line argument
 tda_method="$1"
 
-SEEDS=(1071 6637 3918)  # First 3 seeds from cifar10_tda.sh
+SEEDS=(1071 6637 3918)  # First 3 seeds from tda_brittleness.sh
 OBS_NOISE=(1e-6 1e-5 1e-4 1e-3 1e-2 1e-1 1e0 1e1 1e2 1e3 1e4 1e5 1e6)
 SUBSET_SIZE=500
 
+DATASET="fmnist"
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"
 SAME_CLASS_SELECTION=true
@@ -51,6 +52,7 @@ obs_noise=${OBS_NOISE[$obs_noise_index]}
 
 echo "SGE_TASK_ID: ${SGE_TASK_ID}"
 echo "tda_method: ${tda_method}"
+echo "dataset: ${DATASET}"
 echo "seed: ${seed}"
 echo "seed_index: ${seed_index}"
 echo "idx_query: ${idx_query}"
@@ -61,8 +63,9 @@ echo "same_class_selection: ${SAME_CLASS_SELECTION}"
 source $HOME/miniconda3/bin/activate tda
 cd $HOME/workspace_new/bayesian-data-attribution/scripts_tda/
 
-command="python cifar10_tda_tune.py \
+command="python tda_brittleness_tune.py \
             --tda_method=\"${tda_method}\" \
+            --dataset=\"${DATASET}\" \
             --temp_save_dir=\"${TEMP_SAVE_DIR}\" \
             --idx_query=\"${idx_query}\" \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \

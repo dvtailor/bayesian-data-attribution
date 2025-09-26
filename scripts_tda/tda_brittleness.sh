@@ -25,19 +25,23 @@ fi
 
 # Get tda_method from command line argument
 tda_method="$1"
+DATASET="fmnist"
 
-# Set obs_noise based on tda_method
-if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
-    obs_noise=1e5
-elif [[ "$tda_method" == "infoloss" ]]; then
-    obs_noise=1e5
+# Set obs_noise based on tda_method and dataset
+if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" || "$tda_method" == "infoloss" ]]; then
+    if [[ "$DATASET" == "cifar10" ]]; then
+        obs_noise=1e5
+    elif [[ "$DATASET" == "fmnist" ]]; then
+        obs_noise=1e2
+    else
+        obs_noise=1e-6
+    fi
 else
     obs_noise=1e-6
 fi
 
 SEEDS=(1071 6637 3918 4420 5251)
 
-DATASET="fmnist"
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"
 SAME_CLASS_SELECTION=true

@@ -21,29 +21,58 @@ from .models import Flatten
 
 class PenultimateCapture:
     """
-    Registers a forward hook on the last Flatten layer in the model to capture
-    penultimate representations (the input to the final linear classifier).
+    Capture penultimate representations by hooking the *input* to the final
+    classifier Linear layer (pre-forward hook). This is architecture-agnostic
+    for standard classifiers (CNNs/MLPs) that end with an nn.Linear -> logits.
     """
-    def __init__(self, model: nn.Module):
+    def __init__(self, model: nn.Module, module_name: str | None = None):
+        self.model = getattr(model, "module", model)  # unwrap DataParallel/DDP
         self.handle = None
-        self.buffer = None
-        self._register(model)
+        self.tensor = None
 
-    def _register(self, model: nn.Module):
-        target_module = None
-        for m in model.modules():
-            if isinstance(m, Flatten):
-                target_module = m  # keep last encountered Flatten
-        if target_module is None:
-            raise RuntimeError("Could not locate Flatten layer to hook penultimate features.")
-        self.handle = target_module.register_forward_hook(self._hook)
+        target = None
+        named_modules = dict(self.model.named_modules())
 
-    def _hook(self, module, inp, out):
-        # out is [B, D] after flatten; store a detached float32 copy
-        self.buffer = out.detach().float()
+        # 1) If a specific module name is provided, honor it.
+        if module_name is not None:
+            if module_name not in named_modules:
+                raise ValueError(f"Module '{module_name}' not found in model.")
+            target = named_modules[module_name]
 
-    def clear(self):
-        self.buffer = None
+        # 2) Otherwise try common classifier attributes.
+        if target is None:
+            for attr in ("classifier", "fc", "head"):
+                if hasattr(self.model, attr):
+                    maybe = getattr(self.model, attr)
+                    if isinstance(maybe, nn.Linear):
+                        target = maybe
+                        break
+
+        # 3) Otherwise pick the last nn.Linear in the module graph.
+        if target is None:
+            for m in self.model.modules():
+                if isinstance(m, nn.Linear):
+                    target = m
+
+        if target is None:
+            raise RuntimeError(
+                "PenultimateCapture: could not find a final nn.Linear layer. "
+                "If your model ends differently, pass module_name to specify the layer, "
+                "or expose a 'classifier' attribute in the model."
+            )
+
+        # Pre-forward hook captures the *input* to the classifier (penultimate features)
+        def _save_input(_module, inputs):
+            x = inputs[0]
+            # Detach to avoid holding onto graph and move later as needed by caller
+            self.tensor = x.detach().float()
+
+        self.handle = target.register_forward_pre_hook(_save_input)
+
+    def get(self):
+        if self.tensor is None:
+            raise RuntimeError("PenultimateCapture: no features captured yet. Did you run a forward pass?")
+        return self.tensor
 
     def remove(self):
         if self.handle is not None:
@@ -88,7 +117,7 @@ def compute_repsim_scores(
     for ims, _ in tqdm(test_loader, desc="Test featurizing", ascii=True, dynamic_ncols=True, leave=False):
         ims = ims.to(device, non_blocking=True)
         _ = model(ims)  # hook collects into cap.buffer
-        test_reps.append(cap.buffer.cpu())
+        test_reps.append(cap.get().cpu())
 
     test_reps_sel = torch.cat(test_reps, dim=0)  # [T, D]
     test_reps_normalized = F.normalize(test_reps_sel, p=2, dim=1).to(device)  # [T, D] on GPU
@@ -100,7 +129,7 @@ def compute_repsim_scores(
         _ = model(ims)  # same hook collects into cap.buffer
         
         # Get batch representations and normalize
-        train_batch_reps = cap.buffer  # [B, D] on GPU
+        train_batch_reps = cap.get()  # [B, D] on GPU
         train_batch_normalized = F.normalize(train_batch_reps, p=2, dim=1)  # [B, D]
         
         # Compute cosine similarity using einsum (avoids transpose): [T, D] * [B, D] -> [T, B]

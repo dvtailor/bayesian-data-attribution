@@ -27,8 +27,10 @@ fi
 tda_method="$1"
 
 # Set obs_noise based on tda_method
-if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" || "$tda_method" == "infoloss" ]]; then
-    obs_noise=1e5  # CIFAR-10 specific value
+if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
+    obs_noise=1e6
+elif [[ "$tda_method" == "infoloss" ]]; then
+    obs_noise=1e-6
 else
     obs_noise=1e-6
 fi

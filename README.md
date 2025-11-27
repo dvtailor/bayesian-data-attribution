@@ -23,6 +23,7 @@ conda install numpy scipy matplotlib jupyterlab jupyter_console scikit-learn
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
 pip install traker[fast]
 pip install kronfluence
+pip install transformers evaluate datasets
 ```
 
 - GPU container: `nvcr-cuda-11.8.0-ubuntu20.04`

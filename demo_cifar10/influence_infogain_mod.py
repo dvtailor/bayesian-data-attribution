@@ -27,7 +27,7 @@ if project_root not in sys.path:
 
 # local imports
 from my_lib.models import construct_rn9
-from my_lib.train_utils import create_loaders, set_seed
+from my_lib.train_utils import set_seed, CIFAR10_MEAN, CIFAR10_STD
 from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization, KthLogitModelOutput
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.nn import convert_to_ntk
@@ -43,23 +43,51 @@ override_results = False # If True, recompute all intermediate results; if False
 ntk_parameterization = True
 # obs_noise = 1e-2 if ntk_parameterization else 1e-1
 # obs_noise = 1e-6  # Starting observation noise; will auto-retry with 10x increases if Cholesky errors occur
-obs_noise = 1e6
+obs_noise = 1e-6
 
 # Set global seed
 set_seed(seed, deterministic=True)
 
-# Create FFCV dataloaders for info-gain
+# Create standard CIFAR10 dataloaders for info-gain
 batch_size = 128
-loaders = create_loaders('cifar10',
-    data_path=os.path.join(project_root, 'data'),
-    batch_size=batch_size,
-    augment=False,  # No augmentation for info-gain computation
-    drop_last_train=False,
-    shuffle_train=False
+
+# Define transforms for CIFAR10 (no augmentation for info-gain computation)
+transform = torchvision.transforms.Compose([
+    torchvision.transforms.ToTensor(),
+    torchvision.transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD)
+])
+
+# Create datasets
+train_dataset = torchvision.datasets.CIFAR10(
+    root=os.path.join(project_root, 'data'),
+    train=True,
+    download=True,
+    transform=transform
 )
 
-loader_train = loaders['train']
-loader_test = loaders['test']
+test_dataset = torchvision.datasets.CIFAR10(
+    root=os.path.join(project_root, 'data'),
+    train=False,
+    download=True,
+    transform=transform
+)
+
+# Create dataloaders
+loader_train = torch.utils.data.DataLoader(
+    train_dataset,
+    batch_size=batch_size,
+    shuffle=False,
+    num_workers=4,
+    pin_memory=True
+)
+
+loader_test = torch.utils.data.DataLoader(
+    test_dataset,
+    batch_size=batch_size,
+    shuffle=False,
+    num_workers=4,
+    pin_memory=True
+)
 
 # Load the model checkpoint
 ckpt_file = os.path.join(project_root, 'demo_cifar10', 'resnet9_cifar10.pth')
@@ -81,7 +109,7 @@ with torch.no_grad():
     current_idx = 0
     
     for ims, labs in tqdm(loader_test, ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
-        # ims and labs are already on cuda from FFCV pipeline
+        # Move data to device
         ims = ims.to(device, non_blocking=True)
         labs = labs.to(device, non_blocking=True)
 

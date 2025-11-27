@@ -10,7 +10,6 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 import argparse
 import logging
 import sys
-import time
 from pathlib import Path
 from typing import Tuple
 
@@ -28,7 +27,7 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 # Local imports
-from demo_bert.pipeline import construct_bert, get_glue_dataset
+from my_lib.train_utils import construct_bert, get_glue_dataset, train_bert
 
 # Device setup
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -106,46 +105,6 @@ def parse_args():
     return args
 
 
-def train(
-    dataset: data.Dataset,
-    batch_size: int,
-    num_train_epochs: int,
-    learning_rate: float,
-    weight_decay: float,
-) -> nn.Module:
-    train_dataloader = data.DataLoader(
-        dataset=dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        drop_last=True,
-        collate_fn=default_data_collator,
-    )
-
-    model = construct_bert().to(DEVICE)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
-
-    start_time = time.time()
-    model.train()
-    for epoch in range(num_train_epochs):
-        total_loss = 0.0
-        for batch in train_dataloader:
-            optimizer.zero_grad(set_to_none=True)
-            loss = model(
-                input_ids=batch["input_ids"].to(device=DEVICE),
-                attention_mask=batch["attention_mask"].to(device=DEVICE),
-                token_type_ids=batch["token_type_ids"].to(device=DEVICE),
-                labels=batch["labels"].to(device=DEVICE),
-            ).loss
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.detach().float()
-        logging.info(f"Epoch {epoch + 1} - Averaged Loss: {total_loss / len(dataset)}")
-    end_time = time.time()
-    elapsed_time = end_time - start_time
-    logging.info(f"Completed training in {elapsed_time:.2f} seconds.")
-    return model
-
-
 def evaluate_model(model: nn.Module, dataset: data.Dataset, batch_size: int) -> Tuple[float, float]:
     dataloader = data.DataLoader(
         dataset=dataset, batch_size=batch_size, shuffle=False, drop_last=False, collate_fn=default_data_collator
@@ -184,12 +143,13 @@ def main():
     logger.info(f"Checkpoint directory: {args.checkpoint_dir}")
 
     train_dataset = get_glue_dataset(data_name=args.dataset_name, split="train")
-    model = train(
+    model = train_bert(
         dataset=train_dataset,
         batch_size=args.train_batch_size,
         num_train_epochs=args.num_train_epochs,
         learning_rate=args.learning_rate,
         weight_decay=args.weight_decay,
+        device=DEVICE,
     )
 
     eval_train_dataset = get_glue_dataset(data_name=args.dataset_name, split="eval_train")

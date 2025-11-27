@@ -2,15 +2,21 @@ from typing import Iterable, List, Optional, Sequence, Tuple, Dict
 import os
 import sys
 import random
+import time
+import logging
 import numpy as np
 import torch
 import torchvision
 import torchvision.transforms as transforms
+from torch import nn
 from torch.utils.data import DataLoader, Subset, Dataset, Sampler
 from torch.amp import GradScaler, autocast
 from torch.nn import CrossEntropyLoss
 from torch.optim import SGD, lr_scheduler
 from tqdm.auto import tqdm
+
+from datasets import load_dataset
+from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTokenizer, default_data_collator
 
 
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
@@ -20,6 +26,152 @@ CIFAR10_STD  = (0.2023, 0.1994, 0.2010)
 # Values from: https://github.com/logix-project/logix/blob/f576318d16818cd83de642ac29fbbab20d873368/examples/mnist/utils.py#L79
 FMNIST_MEAN = 0.2860
 FMNIST_STD = 0.3530
+
+
+# ===================================
+# GLUE Dataset and BERT Model Utilities
+# Copied from: https://github.com/pomonam/kronfluence/blob/main/examples/glue/
+# ===================================
+
+# Copied from https://github.com/huggingface/transformers/blob/main/examples/pytorch/text-classification/run_glue.py.
+GLUE_TASK_TO_KEYS = {
+    "cola": ("sentence", None),
+    "mnli": ("premise", "hypothesis"),
+    "mrpc": ("sentence1", "sentence2"),
+    "qnli": ("question", "sentence"),
+    "qqp": ("question1", "question2"),
+    "rte": ("sentence1", "sentence2"),
+    "sst2": ("sentence", None),
+    "stsb": ("sentence1", "sentence2"),
+    "wnli": ("sentence1", "sentence2"),
+}
+
+
+def construct_bert(data_name: str = "sst2", use_eager_attention: bool = False) -> nn.Module:
+    """
+    Construct a BERT model for sequence classification.
+    
+    Args:
+        data_name: GLUE task name (e.g., 'rte', 'sst2')
+        use_eager_attention: If True, use eager attention implementation instead of SDPA.
+                            Required for TRAK (vmap compatibility) but slower for training/inference.
+                            Default: False (uses faster SDPA attention)
+    """
+    config_kwargs = {
+        "num_labels": 2,
+        "finetuning_task": data_name,
+        "trust_remote_code": True,
+    }
+    if use_eager_attention:
+        config_kwargs["attn_implementation"] = "eager"
+    
+    config = AutoConfig.from_pretrained("bert-base-cased", **config_kwargs)
+    return AutoModelForSequenceClassification.from_pretrained(
+        "bert-base-cased",
+        from_tf=False,
+        config=config,
+        ignore_mismatched_sizes=False,
+        trust_remote_code=True,
+    )
+
+
+def get_glue_dataset(
+    data_name: str,
+    split: str,
+    indices: List[int] = None,
+) -> Dataset:
+    assert split in ["train", "eval_train", "valid"]
+
+    raw_datasets = load_dataset(
+        path="glue",
+        name=data_name,
+    )
+    label_list = raw_datasets["train"].features["label"].names
+    num_labels = len(label_list)
+    assert num_labels == 2
+
+    tokenizer = AutoTokenizer.from_pretrained("bert-base-cased", use_fast=True, trust_remote_code=True)
+
+    sentence1_key, sentence2_key = GLUE_TASK_TO_KEYS[data_name]
+    padding = "max_length"
+    max_seq_length = 128
+
+    def preprocess_function(examples):
+        texts = (
+            (examples[sentence1_key],) if sentence2_key is None else (examples[sentence1_key], examples[sentence2_key])
+        )
+        result = tokenizer(*texts, padding=padding, max_length=max_seq_length, truncation=True)
+        if "label" in examples:
+            result["labels"] = examples["label"]
+        return result
+
+    raw_datasets = raw_datasets.map(
+        preprocess_function,
+        batched=True,
+        load_from_cache_file=True,
+    )
+
+    if split in ["train", "eval_train"]:
+        train_dataset = raw_datasets["train"]
+        ds = train_dataset
+        if data_name == "rte":
+            ds = ds.select(range(2432))
+    else:
+        eval_dataset = raw_datasets["validation"]
+        ds = eval_dataset
+
+    if indices is not None:
+        ds = ds.select(indices)
+
+    return ds
+
+
+def train_bert(
+    dataset: Dataset,
+    batch_size: int,
+    num_train_epochs: int,
+    learning_rate: float,
+    weight_decay: float,
+    device: torch.device = None,
+) -> nn.Module:
+    """
+    Train a BERT model for text classification on GLUE datasets.
+    Adapted from: https://github.com/pomonam/kronfluence/blob/main/examples/glue/train.py
+    """
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    
+    train_dataloader = DataLoader(
+        dataset=dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        collate_fn=default_data_collator,
+    )
+
+    model = construct_bert().to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
+
+    start_time = time.time()
+    model.train()
+    for epoch in range(num_train_epochs):
+        total_loss = 0.0
+        for batch in train_dataloader:
+            optimizer.zero_grad(set_to_none=True)
+            loss = model(
+                input_ids=batch["input_ids"].to(device=device),
+                attention_mask=batch["attention_mask"].to(device=device),
+                token_type_ids=batch["token_type_ids"].to(device=device),
+                labels=batch["labels"].to(device=device),
+            ).loss
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.detach().float()
+        logging.info(f"Epoch {epoch + 1} - Averaged Loss: {total_loss / len(dataset)}")
+    end_time = time.time()
+    elapsed_time = end_time - start_time
+    logging.info(f"Completed training in {elapsed_time:.2f} seconds.")
+    return model
 
 
 def set_seed(seed, deterministic=False):

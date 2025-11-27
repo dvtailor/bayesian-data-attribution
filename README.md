@@ -11,6 +11,7 @@ conda install numpy scipy matplotlib jupyterlab jupyter_console scikit-learn
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 pip install traker[fast]
 pip install kronfluence
+pip install transformers evaluate datasets
 ```
 
 ### Setup on RAIDEN (Dharmesh's GPU cluster)

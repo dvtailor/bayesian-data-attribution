@@ -60,7 +60,8 @@ def parse_args():
     parser.add_argument(
         "--learning_rate",
         type=float,
-        default=3e-05,
+        # default=3e-05, # setting for SST-2
+        default=2e-05, # setting for RTE used in [Bae et al. 2024]
         help="Fixed learning rate to train the model.",
     )
     parser.add_argument(

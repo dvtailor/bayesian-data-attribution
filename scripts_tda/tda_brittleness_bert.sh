@@ -16,6 +16,10 @@ export http_proxy=$MY_PROXY_URL
 export https_proxy=$MY_PROXY_URL
 export ftp_proxy=$MY_PROXY_URL
 
+export HF_HOME=/data/gabi/$USER/huggingface
+export HF_HUB_CACHE="$HF_HOME/hub"
+export HF_DATASETS_CACHE="$HF_HOME/datasets"
+
 # Check if tda_method argument is provided
 if [ $# -eq 0 ]; then
     echo "Usage: $0 <tda_method>"

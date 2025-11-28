@@ -31,7 +31,7 @@ fi
 tda_method="$1"
 
 # Set obs_noise 
-obs_noise=1e6
+obs_noise=1e4
 
 # SEEDS=(1071 6637 3918 4420 5251)
 SEEDS=(1071)

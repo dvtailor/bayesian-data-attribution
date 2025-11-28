@@ -4,6 +4,10 @@ Script to perform subset removal counterfactual evaluation for BERT on RTE datas
 Adapted from scripts_tda/tda_brittleness.py for text classification.
 
 Reference: https://github.com/pomonam/kronfluence/blob/main/examples/glue/run_counterfactual.py
+
+TODOs:
+- NTK parameterization implementation for BERT/transformer (see comment further below)
+- Proper tuning of obs_noise based on split of test set
 """
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")
@@ -63,18 +67,14 @@ NUM_TRAIN_EPOCHS = 3
 
 # TRAK settings (from demo_bert/run_traker.py)
 TRAK_TRAIN_BATCH_SIZE = 8
-TRAK_EVAL_BATCH_SIZE = 16
 TRAK_PROJ_DIM = 4096 #1024
 TRAK_PROJ_MAX_BATCH_SIZE = 16
-
-# InfoGain settings (from demo_bert/run_infogain.py)
-INFOGAIN_OBS_NOISE = 1e4  # Starting observation noise
 
 # Kroninfluence settings (from demo_bert/analyze.py)
 KRONINFLUENCE_TRAIN_BATCH_SIZE = 64
 
 # Subset removal configuration
-SUBSET_SIZE_REMOVAL_LST = [100]
+SUBSET_SIZE_REMOVAL_LST = [20,40,60,80,100,120]
 
 # NTK Parameterization: Not implemented for BERT yet
 # TODO: Implement NTK parameterization for transformer models if needed
@@ -913,4 +913,3 @@ if __name__ == "__main__":
     
     args = parser.parse_args()
     main(**vars(args))
-

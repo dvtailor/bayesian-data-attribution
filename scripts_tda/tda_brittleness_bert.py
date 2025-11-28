@@ -64,7 +64,7 @@ NUM_TRAIN_EPOCHS = 3
 # TRAK settings (from demo_bert/run_traker.py)
 TRAK_TRAIN_BATCH_SIZE = 8
 TRAK_EVAL_BATCH_SIZE = 16
-TRAK_PROJ_DIM = 1024
+TRAK_PROJ_DIM = 4096 #1024
 TRAK_PROJ_MAX_BATCH_SIZE = 16
 
 # InfoGain settings (from demo_bert/run_infogain.py)

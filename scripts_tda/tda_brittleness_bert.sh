@@ -4,7 +4,7 @@
 #$ -j y
 #$ -jc gpu-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
-#$ -t 1-50
+#$ -t 1-100
 
 # raiden initializations
 . /fefs/opt/dgx/env_set/nvcr-cuda11.8.0-cudnn8-ubuntu20.04.sh
@@ -34,7 +34,8 @@ tda_method="$1"
 obs_noise=1e4
 
 # SEEDS=(1071 6637 3918 4420 5251)
-SEEDS=(1071)
+# SEEDS=(1071)
+SEEDS=(6637 3918)
 
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"

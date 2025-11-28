@@ -8,6 +8,7 @@ Reference: https://github.com/pomonam/kronfluence/blob/main/examples/glue/run_co
 TODOs:
 - NTK parameterization implementation for BERT/transformer (see comment further below)
 - Proper tuning of obs_noise based on split of test set
+- Missing tda_methods of RepSim, TracIn
 """
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")

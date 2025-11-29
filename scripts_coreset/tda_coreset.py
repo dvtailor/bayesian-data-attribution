@@ -611,7 +611,7 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
          obs_noise, kroninfluence_train_batch_size):
     
     # Define subset sizes (coreset sizes to train on)
-    subset_size_lst = [500, 1000, 2000, 5000]
+    subset_size_lst = [100, 200, 500, 1000, 2000, 5000]
     
     print(f"Starting {dataset.upper()} Coreset Evaluation with:")
     print(f"  Dataset: {dataset}")

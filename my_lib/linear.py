@@ -199,3 +199,134 @@ def greedy_optimize_obj2_ws(features_train, test_feature, subset_size, obs_noise
         greedy_subset_indices.append(max_idx_in_original.item())
 
     return greedy_subset_indices
+
+
+def greedy_optimize_obj1_ws_multiquery(features_train, test_features, subset_size, obs_noise, var_approx=False):
+    '''
+    Multi-query version of greedy optimization of Criteria 1:
+        argmax{Crit_1} = argmin{sum over queries of Var(f_test_i | x_train_subset U {x_j})}
+    
+    The conditioning on the additional train point is efficiently implemented using Sherman-Morrison formula.
+    The objective is summed over all query points.
+    
+    NOTE: Computational cost scales with n_query. The key matrix multiply produces a 
+    (n_query, n_remaining) matrix each iteration. 
+    
+    Args:
+        features_train: torch.Tensor of shape (N, D) - training data
+        test_features: torch.Tensor of shape (n_query, D) - multiple test/query points
+        subset_size: number of points to select
+        obs_noise: observation noise variance
+        var_approx: if True, use linear-response variance correction
+    
+    Returns:
+        list of selected indices
+    '''
+    greedy_subset_indices = []
+    n_query = test_features.shape[0]
+    
+    # Use first test feature just to get the Cholesky factor (shape is the same for all)
+    reference_test_feature = test_features[0]
+
+    for k in range(1, subset_size+1):
+        if k == 1:
+            x_train_subset = None
+            remaining_indices = torch.arange(features_train.shape[0], device=features_train.device)
+        else:
+            x_train_subset = features_train[greedy_subset_indices]
+            remaining_indices = torch.tensor([i for i in range(features_train.shape[0]) if i not in greedy_subset_indices], 
+                                           device=features_train.device, dtype=torch.long)
+
+        # Get the Cholesky factor (we don't need f_test_var since it's constant and doesn't affect argmin)
+        _, L = compute_predictive_variance_ws(x_train_subset, reference_test_feature, obs_noise, return_cholesky=True)
+
+        # Solve for all remaining train points: A = S^{-1} @ x_train[remaining].T
+        # A has shape (D, n_remaining)
+        A = torch.cholesky_solve(features_train[remaining_indices].T, L, upper=False)
+        
+        # f_train_rest_var has shape (n_remaining,)
+        f_train_rest_var = torch.einsum('ij,ji->i', features_train[remaining_indices], A)
+        
+        # f_train_rest_test_cov now has shape (n_query, n_remaining)
+        # test_features: (n_query, D), A: (D, n_remaining) -> (n_query, n_remaining)
+        f_train_rest_test_cov = torch.mm(test_features, A)
+
+        # Compute objective: sum over queries of the variance reduction
+        # We don't need f_test_var since it's constant across all remaining points
+        # f_train_rest_test_cov**2 has shape (n_query, n_remaining)
+        if var_approx:
+            # Sum of squared covariances / obs_noise
+            f_test_var_aoi_sum = -torch.sum(f_train_rest_test_cov**2, dim=0) / obs_noise
+        else:
+            # Sum of squared covariances / (f_train_rest_var + obs_noise)
+            f_test_var_aoi_sum = -torch.sum(f_train_rest_test_cov**2, dim=0) / (f_train_rest_var + obs_noise)
+
+        # Find index of train point that minimises the summed objective
+        min_idx_in_rest = torch.argmin(f_test_var_aoi_sum)
+        # Map back to original x_train index space
+        min_idx_in_original = remaining_indices[min_idx_in_rest]
+        greedy_subset_indices.append(min_idx_in_original.item())
+
+    return greedy_subset_indices
+
+
+def greedy_optimize_obj2_ws_multiquery(features_train, test_features, subset_size, obs_noise):
+    '''
+    Multi-query version of greedy optimization of Criteria 2:
+        argmax{Crit_2} = argmax{sum over queries of Var(f_test_i | x_train_rest \ {x_j})}
+    
+    The downdate by the removed train point is efficiently implemented using Sherman-Morrison formula.
+    The objective is summed over all query points.
+    
+    NOTE: Computational cost scales with n_query. The key matrix multiply produces a 
+    (n_query, n_remaining) matrix each iteration. 
+    
+    Args:
+        features_train: torch.Tensor of shape (N, D) - training data
+        test_features: torch.Tensor of shape (n_query, D) - multiple test/query points
+        subset_size: number of points to select
+        obs_noise: observation noise variance
+    
+    Returns:
+        list of selected indices
+    '''
+    greedy_subset_indices = []
+    n_query = test_features.shape[0]
+    
+    # Use first test feature just to get the Cholesky factor (shape is the same for all)
+    reference_test_feature = test_features[0]
+
+    for k in range(1, subset_size+1):
+        if k == 1:
+            remaining_indices = torch.arange(features_train.shape[0], device=features_train.device)
+        else:
+            remaining_indices = torch.tensor([i for i in range(features_train.shape[0]) if i not in greedy_subset_indices], 
+                                           device=features_train.device, dtype=torch.long)
+        
+        # Get the Cholesky factor (we don't need f_test_var since it's constant and doesn't affect argmax)
+        _, L = compute_predictive_variance_ws(features_train[remaining_indices], reference_test_feature, obs_noise, return_cholesky=True)
+
+        # Solve for all remaining train points: A = S^{-1} @ x_train[remaining].T
+        # A has shape (D, n_remaining)
+        A = torch.cholesky_solve(features_train[remaining_indices].T, L, upper=False)
+        
+        # f_i_var has shape (n_remaining,)
+        f_i_var = torch.einsum('ij,ji->i', features_train[remaining_indices], A)
+        
+        # f_i_test_cov now has shape (n_query, n_remaining)
+        # test_features: (n_query, D), A: (D, n_remaining) -> (n_query, n_remaining)
+        f_i_test_cov = torch.mm(test_features, A)
+
+        # Compute objective: sum over queries of the variance increase from LOO
+        # We don't need f_test_var since it's constant across all remaining points
+        # f_i_test_cov**2 has shape (n_query, n_remaining)
+        # Sum the squared covariances over the query dimension first, then divide
+        f_test_var_loo_sum = torch.sum(f_i_test_cov**2, dim=0) / (obs_noise - f_i_var)
+
+        # Find index of train point that maximises the summed objective
+        max_idx_in_rest = torch.argmax(f_test_var_loo_sum)
+        # Map back to original x_train index space
+        max_idx_in_original = remaining_indices[max_idx_in_rest]
+        greedy_subset_indices.append(max_idx_in_original.item())
+
+    return greedy_subset_indices

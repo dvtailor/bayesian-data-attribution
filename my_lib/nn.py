@@ -13,7 +13,8 @@ import numpy as np
 
 def convert_to_ntk(model: nn.Module, *, std_w: float = 1.0, std_b: float = 1.0) -> nn.Module:
     """
-    Clone `model` and convert every `nn.Linear` and `nn.Conv2d` layer to NTK parameterisation.
+    Clone `model` and convert every `nn.Linear`, `nn.Conv2d`, and `nn.Embedding` layer 
+    to NTK parameterisation.
 
     Parameters
     ----------
@@ -24,6 +25,7 @@ def convert_to_ntk(model: nn.Module, *, std_w: float = 1.0, std_b: float = 1.0) 
         initialised (σ_w).  It sets the weight-scaling factor σ_w/√fan_in.
         For Linear layers: fan_in = in_features
         For Conv2d layers: fan_in = in_channels * kernel_height * kernel_width
+        For Embedding layers: fan_in = 1 (lookup is equivalent to one-hot × E)
         This value is applied globally to all layers with weights.
     std_b   : float
         The *standard deviation* used when the biases were originally
@@ -40,6 +42,13 @@ def convert_to_ntk(model: nn.Module, *, std_w: float = 1.0, std_b: float = 1.0) 
     The conversion is function-preserving: the network output remains unchanged
     but the Jacobian follows NTK scaling, which is useful for theoretical analysis
     and understanding infinite-width behavior.
+    
+    Supported layers:
+    - nn.Linear: weight_scale = σ_w / √in_features
+    - nn.Conv2d: weight_scale = σ_w / √(in_channels × kernel_h × kernel_w)
+    - nn.Embedding: weight_scale = σ_w (fan_in = 1 for lookup operations)
+    - nn.BatchNorm2d: left unchanged (normalization layer)
+    - nn.LayerNorm: left unchanged (vector-like γ, β parameters at O(1) scale)
     """
 
     class NTKLinear(nn.Module):
@@ -129,6 +138,54 @@ def convert_to_ntk(model: nn.Module, *, std_w: float = 1.0, std_b: float = 1.0) 
             if self.bias is not None and self.bias_scale is not None:
                 out = out + self.bias.view(1, -1, 1, 1) * self.bias_scale
             return out
+
+    class NTKEmbedding(nn.Module):
+        """
+        Drop-in replacement for `nn.Embedding` that:
+        • stores parameters divided by their NTK scale, then
+        • multiplies outputs by the same scale during the forward pass,
+          so the network's function value is unchanged but its Jacobian
+          follows NTK scaling.
+        
+        For embeddings, fan_in is effectively 1 (lookup is equivalent to 
+        multiplying a one-hot vector by E), so weight_scale = σ_w.
+        """
+
+        def __init__(
+            self,
+            num_embeddings: int,
+            embedding_dim: int,
+            weight_scale: float,
+            padding_idx: int | None = None,
+            max_norm: float | None = None,
+            norm_type: float = 2.0,
+            scale_grad_by_freq: bool = False,
+            sparse: bool = False,
+        ):
+            super().__init__()
+            self.num_embeddings = num_embeddings
+            self.embedding_dim = embedding_dim
+            self.weight_scale = weight_scale
+            self.padding_idx = padding_idx
+            self.max_norm = max_norm
+            self.norm_type = norm_type
+            self.scale_grad_by_freq = scale_grad_by_freq
+            self.sparse = sparse
+
+            # Parameters live *in NTK units* (i.e. divided by their scale)
+            self.weight = nn.Parameter(torch.empty(num_embeddings, embedding_dim))
+            if padding_idx is not None:
+                # Ensure padding vector stays zero after scaling
+                with torch.no_grad():
+                    self.weight[padding_idx].fill_(0)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            # Lookup then re-scale
+            out = F.embedding(
+                x, self.weight, self.padding_idx, self.max_norm,
+                self.norm_type, self.scale_grad_by_freq, self.sparse
+            )
+            return out * self.weight_scale
 
     # ------------------------------------------------------------------ #
     new_model = copy.deepcopy(model)            # original stays intact
@@ -228,10 +285,56 @@ def convert_to_ntk(model: nn.Module, *, std_w: float = 1.0, std_b: float = 1.0) 
                     f"bias_scale={b_scale if b_scale else 'N/A'}"
                 )
 
+            elif isinstance(child, nn.Embedding):
+                num_emb = child.num_embeddings
+                emb_dim = child.embedding_dim
+                padding_idx = child.padding_idx
+                max_norm = child.max_norm
+                norm_type = child.norm_type
+                scale_grad_by_freq = child.scale_grad_by_freq
+                sparse = child.sparse
+
+                # For Embedding, fan_in = 1 (lookup is one-hot × E), so weight_scale = σ_w
+                w_scale = std_w
+
+                ntk_layer = NTKEmbedding(
+                    num_embeddings=num_emb,
+                    embedding_dim=emb_dim,
+                    weight_scale=w_scale,
+                    padding_idx=padding_idx,
+                    max_norm=max_norm,
+                    norm_type=norm_type,
+                    scale_grad_by_freq=scale_grad_by_freq,
+                    sparse=sparse,
+                )
+
+                # Copy existing parameters but divide by their scale
+                with torch.no_grad():
+                    ntk_layer.weight.copy_(child.weight / w_scale)
+                    # Ensure padding vector stays exactly zero
+                    if padding_idx is not None:
+                        ntk_layer.weight[padding_idx].fill_(0)
+
+                setattr(module, name, ntk_layer)
+                print(
+                    f"[NTK] Converted Embedding '{name}' "
+                    f"({num_emb}×{emb_dim})  "
+                    f"weight_scale={w_scale:.4g}"
+                )
+
             elif isinstance(child, nn.BatchNorm2d):
                 # BatchNorm2d layers don't need NTK conversion and have no children
                 # No recursion needed since BatchNorm2d is a leaf module
                 print(f"[OK] BatchNorm2d '{name}' (no conversion needed)")
+
+            elif isinstance(child, nn.LayerNorm):
+                # LayerNorm has vector-like parameters (γ, β) that should remain at O(1) scale
+                # in NTK parameterization. No conversion needed - they don't follow the
+                # 1/√fan_in scaling rule that applies to weight matrices.
+                print(
+                    f"[OK] LayerNorm '{name}' (γ, β are vector-like parameters; "
+                    "no NTK scaling applied)"
+                )
 
             else:
                 _convert(child)

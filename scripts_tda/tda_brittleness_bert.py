@@ -6,7 +6,6 @@ Adapted from scripts_tda/tda_brittleness.py for text classification.
 Reference: https://github.com/pomonam/kronfluence/blob/main/examples/glue/run_counterfactual.py
 
 TODOs:
-- NTK parameterization implementation for BERT/transformer (see comment further below)
 - Proper tuning of obs_noise based on split of test set
 - Missing tda_methods of RepSim, TracIn
 """
@@ -50,6 +49,7 @@ from my_lib.train_utils import construct_bert, get_glue_dataset, train_bert, set
 from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_without_finalization
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.kroninfluence_utils import TextClassificationTask
+from my_lib.nn import convert_to_ntk
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -68,7 +68,7 @@ NUM_TRAIN_EPOCHS = 3
 
 # TRAK settings (from demo_bert/run_traker.py)
 TRAK_TRAIN_BATCH_SIZE = 8
-TRAK_PROJ_DIM = 4096 #1024
+TRAK_PROJ_DIM = 4096
 TRAK_PROJ_MAX_BATCH_SIZE = 16
 
 # Kroninfluence settings (from demo_bert/analyze.py)
@@ -77,9 +77,8 @@ KRONINFLUENCE_TRAIN_BATCH_SIZE = 64
 # Subset removal configuration
 SUBSET_SIZE_REMOVAL_LST = [20,40,60,80,100,120]
 
-# NTK Parameterization: Not implemented for BERT yet
-# TODO: Implement NTK parameterization for transformer models if needed
-NTK_PARAMETERIZATION = False
+# NTK Parameterization for BERT/Transformer
+NTK_PARAMETERIZATION = True
 
 
 # --------------------------------------------------------------------------- #
@@ -456,10 +455,11 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         )
         
         # Set up temporary directory
-        hash_input = f"bert_rte_{tda_method}_{idx_test}_{max_subset_size}_{seed}_{obs_noise}"
+        ntk_hash_suffix = "_ntk" if NTK_PARAMETERIZATION else ""
+        hash_input = f"bert_rte_{tda_method}_{idx_test}_{max_subset_size}_{seed}_{obs_noise}{ntk_hash_suffix}"
         unique_hash = hashlib.sha256(hash_input.encode()).hexdigest()[:16]
         save_dir = os.path.join(temp_save_dir, f'tda_{unique_hash}')
-        print(f"Generated unique save directory: {save_dir}")
+        print(f"Generated unique save directory: {save_dir} (hash from: {hash_input})")
         if os.path.exists(save_dir):
             shutil.rmtree(save_dir)
         
@@ -469,6 +469,11 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         base_model.eval()
         base_model.to(device)
         base_model.float()
+        
+        # Apply NTK parameterization if enabled for info-gain methods
+        if NTK_PARAMETERIZATION:
+            print("Applying NTK parameterization for BERT info-gain method...")
+            base_model = convert_to_ntk(base_model, std_w=1.0, std_b=1.0)
         
         wrapped_model = SequenceClassificationModel(base_model)
         wrapped_model.eval()
@@ -705,6 +710,7 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
     print(f"  Query index rank: {idx_query}")
     print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
     print(f"  Projection max batch size: {proj_max_batch_size}")
+    print(f"  NTK parameterization: {NTK_PARAMETERIZATION}")
     print(f"  Observation noise: {obs_noise}")
     print(f"  Same class selection: {same_class_selection}")
     print(f"  Training: batch_size={TRAIN_BATCH_SIZE}, epochs={NUM_TRAIN_EPOCHS}, lr={LEARNING_RATE}")
@@ -888,6 +894,7 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
     # Add method-specific parameters
     if tda_method in ['infogain', 'infogain_approx', 'infoloss']:
         result_dict["obs_noise"] = obs_noise
+        result_dict["ntk_parameterization"] = NTK_PARAMETERIZATION
     
     if tda_method != 'random':
         result_dict["proj_dim"] = TRAK_PROJ_DIM

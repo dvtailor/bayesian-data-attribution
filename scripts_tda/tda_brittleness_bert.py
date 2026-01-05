@@ -146,14 +146,30 @@ def process_batch(batch):
     )
 
 
+def _is_linear_like(module: nn.Module) -> bool:
+    """
+    Check if a module is Linear-like (nn.Linear or NTKLinear from convert_to_ntk).
+    NTKLinear is a drop-in replacement defined inside convert_to_ntk that has
+    the same in_features/out_features attributes but isn't a subclass of nn.Linear.
+    """
+    # Check for nn.Linear directly
+    if isinstance(module, nn.Linear):
+        return True
+    # Check for NTKLinear (has in_features, out_features, weight, and class name contains 'Linear')
+    if (hasattr(module, 'in_features') and hasattr(module, 'out_features') 
+        and hasattr(module, 'weight') and 'Linear' in module.__class__.__name__):
+        return True
+    return False
+
+
 def get_linear_layer_params(model: nn.Module) -> list:
     """
-    Extract parameter names belonging to nn.Linear layers.
+    Extract parameter names belonging to nn.Linear layers (or NTK-converted equivalents).
     Used for restricting TRAK gradient computation via grad_wrt.
     """
     linear_params = []
     for name, module in model.named_modules():
-        if isinstance(module, nn.Linear):
+        if _is_linear_like(module):
             for param_name, _ in module.named_parameters(recurse=False):
                 full_name = f"{name}.{param_name}" if name else param_name
                 linear_params.append(full_name)

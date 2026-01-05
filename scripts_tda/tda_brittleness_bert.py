@@ -80,6 +80,9 @@ SUBSET_SIZE_REMOVAL_LST = [20,40,60,80,100,120]
 # NTK Parameterization for BERT/Transformer
 NTK_PARAMETERIZATION = True
 
+# Linear layers only flag for TRAK gradient computation (similar to kroninfluence)
+LINEAR_LAYERS_ONLY = True
+
 
 # --------------------------------------------------------------------------- #
 #  TRAK Model Wrapper and Helper Classes
@@ -141,6 +144,20 @@ def process_batch(batch):
         batch['attention_mask'],
         batch['labels']
     )
+
+
+def get_linear_layer_params(model: nn.Module) -> list:
+    """
+    Extract parameter names belonging to nn.Linear layers.
+    Used for restricting TRAK gradient computation via grad_wrt.
+    """
+    linear_params = []
+    for name, module in model.named_modules():
+        if isinstance(module, nn.Linear):
+            for param_name, _ in module.named_parameters(recurse=False):
+                full_name = f"{name}.{param_name}" if name else param_name
+                linear_params.append(full_name)
+    return linear_params
 
 
 # --------------------------------------------------------------------------- #
@@ -378,6 +395,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         wrapped_model.to(device)
         
         # Set up the TRAKer class
+        grad_wrt = get_linear_layer_params(wrapped_model) if LINEAR_LAYERS_ONLY else None
         traker = TRAKer(
             model=wrapped_model,
             task='text_classification',
@@ -388,7 +406,8 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             use_half_precision=False,
             projector_seed=seed,
             proj_max_batch_size=proj_max_batch_size,
-            score_computer=CpuInvScoreComputer
+            score_computer=CpuInvScoreComputer,
+            grad_wrt=grad_wrt
         )
         
         # Compute TRAK features for train data
@@ -482,6 +501,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         print(f"Computing TRAK projected jacobian features for logit {test_label} with proj_dim={TRAK_PROJ_DIM}")
         
         # Set up TRAKer for the specific logit corresponding to test label
+        grad_wrt = get_linear_layer_params(wrapped_model) if LINEAR_LAYERS_ONLY else None
         traker = TRAKer(
             model=wrapped_model,
             task=TextClassificationKthLogitModelOutput(k=test_label),
@@ -492,7 +512,8 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             use_half_precision=False,
             projector_seed=seed,
             proj_max_batch_size=proj_max_batch_size,
-            score_computer=CpuInvScoreComputer
+            score_computer=CpuInvScoreComputer,
+            grad_wrt=grad_wrt
         )
         
         # Override normalize factor
@@ -711,6 +732,7 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
     print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
     print(f"  Projection max batch size: {proj_max_batch_size}")
     print(f"  NTK parameterization: {NTK_PARAMETERIZATION}")
+    print(f"  Linear layers only: {LINEAR_LAYERS_ONLY}")
     print(f"  Observation noise: {obs_noise}")
     print(f"  Same class selection: {same_class_selection}")
     print(f"  Training: batch_size={TRAIN_BATCH_SIZE}, epochs={NUM_TRAIN_EPOCHS}, lr={LEARNING_RATE}")

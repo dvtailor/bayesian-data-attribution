@@ -4,7 +4,7 @@
 #$ -j y
 #$ -jc gpu-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
-#$ -t 1-100
+#$ -t 1-250
 
 # raiden initializations
 . /fefs/opt/dgx/env_set/nvcr-cuda11.8.0-cudnn8-ubuntu20.04.sh
@@ -30,12 +30,16 @@ fi
 # Get tda_method from command line argument
 tda_method="$1"
 
-# Set obs_noise 
-obs_noise=1e4
+# Set obs_noise based on tda_method
+if [[ "$tda_method" == "infogain" || "$tda_method" == "infoloss" ]]; then
+    obs_noise=1e2
+elif [[ "$tda_method" == "infogain_approx" ]]; then
+    obs_noise=1e1
+else
+    obs_noise=1e-6
+fi
 
-# SEEDS=(1071 6637 3918 4420 5251)
-# SEEDS=(1071)
-SEEDS=(6637 3918)
+SEEDS=(1071 6637 3918 4420 5251)
 
 PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
 TEMP_SAVE_DIR="/home/dharmesh/scratch/"

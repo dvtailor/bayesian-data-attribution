@@ -6,7 +6,6 @@ Adapted from scripts_tda/tda_brittleness.py for text classification.
 Reference: https://github.com/pomonam/kronfluence/blob/main/examples/glue/run_counterfactual.py
 
 TODOs:
-- Proper tuning of obs_noise based on split of test set
 - Missing tda_methods of RepSim, TracIn
 """
 import os

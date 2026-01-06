@@ -79,8 +79,9 @@ def get_glue_dataset(
     data_name: str,
     split: str,
     indices: List[int] = None,
+    seed_valid_split: int = 0,
 ) -> Dataset:
-    assert split in ["train", "eval_train", "valid"]
+    assert split in ["train", "eval_train", "valid", "valid_hyperparam"]
 
     raw_datasets = load_dataset(
         path="glue",
@@ -116,9 +117,25 @@ def get_glue_dataset(
         ds = train_dataset
         if data_name == "rte":
             ds = ds.select(range(2432))
-    else:
+    elif split in ["valid", "valid_hyperparam"]:
         eval_dataset = raw_datasets["validation"]
-        ds = eval_dataset
+        eval_size = len(eval_dataset)
+        
+        # Partition validation set for hyperparameter tuning (split ratio fixed at 0.5)
+        eval_indices = list(range(eval_size))
+        
+        # Use deterministic splitting based on seed_valid_split
+        rng = np.random.RandomState(seed_valid_split)
+        rng.shuffle(eval_indices)
+        
+        split_point = int(eval_size * 0.5)
+        valid_indices_main = eval_indices[:split_point]
+        valid_indices_hyperparam = eval_indices[split_point:]
+        
+        if split == "valid":
+            ds = eval_dataset.select(valid_indices_main)
+        else:  # valid_hyperparam
+            ds = eval_dataset.select(valid_indices_hyperparam)
 
     if indices is not None:
         ds = ds.select(indices)

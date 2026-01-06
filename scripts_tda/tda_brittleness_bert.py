@@ -81,7 +81,7 @@ SUBSET_SIZE_REMOVAL_LST = [20,40,60,80,100,120]
 NTK_PARAMETERIZATION = True
 
 # Linear layers only flag for TRAK gradient computation (similar to kroninfluence)
-LINEAR_LAYERS_ONLY = True
+LINEAR_LAYERS_ONLY = False
 
 
 # --------------------------------------------------------------------------- #

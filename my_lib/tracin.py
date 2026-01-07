@@ -11,6 +11,10 @@ Key features:
 - Pure PyTorch implementation using `torch.func` (`functional_call`, `grad`, `vmap`).
 - Memory-efficient streaming computation for large training sets.
 - Test per-sample gradients are precomputed and kept on GPU; train set is streamed in batches.
+
+Functions:
+- compute_tracin_final_scores_with_margin: For image classification models
+- compute_tracin_final_scores_bert: For BERT/HuggingFace text classification models
 """
 
 import gc
@@ -156,6 +160,120 @@ def compute_tracin_final_scores_with_margin(
         with torch.no_grad():
             dots_TB = torch.einsum('tp,bp->tb', test_grads, G_train)  # [T, B]
             batch_scores.append(dots_TB.detach().cpu())
+
+        del G_train, dots_TB, batch_g_tree
+        torch.cuda.empty_cache()
+        gc.collect()
+
+    # Concatenate all batch scores along the train dimension
+    scores = torch.cat(batch_scores, dim=1)  # [T, N_train]
+    
+    return scores
+
+
+# --------------------------------------------------------------------------- #
+#  BERT/HuggingFace Text Classification Support
+# --------------------------------------------------------------------------- #
+def ce_loss_single_bert(model, params, buffers, input_ids, token_type_ids, attention_mask, y):
+    """Cross-entropy loss for a single BERT input — used for TRAIN per-sample grads."""
+    logits = functional_call(model, (params, buffers), kwargs={
+        "input_ids": input_ids.unsqueeze(0),
+        "token_type_ids": token_type_ids.unsqueeze(0),
+        "attention_mask": attention_mask.unsqueeze(0),
+    }).logits
+    return F.cross_entropy(logits, y.unsqueeze(0), reduction='sum')
+
+
+def margin_loss_single_bert(model, params, buffers, input_ids, token_type_ids, attention_mask, y):
+    """Margin loss for a single BERT input — used for TEST per-sample grads."""
+    logits = functional_call(model, (params, buffers), kwargs={
+        "input_ids": input_ids.unsqueeze(0),
+        "token_type_ids": token_type_ids.unsqueeze(0),
+        "attention_mask": attention_mask.unsqueeze(0),
+    }).logits
+    return margin_loss_from_logits(logits, y.unsqueeze(0))
+
+
+def compute_tracin_final_scores_bert(
+    model: nn.Module,
+    train_loader: DataLoader,
+    test_loader: DataLoader,
+    device: torch.device | str = "cpu"
+) -> torch.Tensor:
+    """
+    Compute TracIn@final scores for BERT/HuggingFace text classification models using 
+    margin measurement for test gradients and cross-entropy for train gradients.
+    
+    Args:
+        model: The trained BERT model (should be in eval mode, HuggingFace format)
+        train_loader: DataLoader for training data (dict batches from HuggingFace datasets)
+        test_loader: DataLoader for test data (small subset, kept in memory)
+        device: Device to run computations on
+        
+    Returns:
+        scores: [T, N_train] influence matrix on CPU where T is number of test samples
+               and N_train is number of training samples
+    """
+    model.eval()
+    
+    # Prepare functional parameters/buffers for torch.func
+    params, buffers = make_functional(model)
+    
+    # Batched per-sample TRAIN grads: dict[name] : [B, *shape]
+    per_sample_grads_train = vmap(
+        grad(lambda p, b, iid, ttid, am, y: ce_loss_single_bert(model, p, b, iid, ttid, am, y)),
+        in_dims=(None, None, 0, 0, 0, 0)
+    )
+    
+    # Batched per-sample TEST grads: dict[name] : [B, *shape]
+    per_sample_grads_test = vmap(
+        grad(lambda p, b, iid, ttid, am, y: margin_loss_single_bert(model, p, b, iid, ttid, am, y)),
+        in_dims=(None, None, 0, 0, 0, 0)
+    )
+    
+    # ---- Pre-compute and hold TEST gradients (margin) on GPU ----
+    print("Computing test gradients (batched)...")
+    
+    test_grads = None
+    for batch in test_loader:
+        input_ids = batch["input_ids"].to(device)
+        token_type_ids = batch["token_type_ids"].to(device)
+        attention_mask = batch["attention_mask"].to(device)
+        labels = batch["labels"].to(device)
+        
+        # Compute per-sample TEST gradients for this batch
+        batch_g_tree = per_sample_grads_test(params, buffers, input_ids, token_type_ids, attention_mask, labels)
+        
+        # Flatten all test gradients to matrix [T, P] and keep on GPU for speed
+        test_grads = grads_to_vec_batch(batch_g_tree)  # [T, P] on GPU
+        
+        del batch_g_tree
+        torch.cuda.empty_cache()
+        break  # Assuming single batch for test data
+
+    if test_grads is None:
+        raise ValueError("No test data found in test_loader")
+    
+    # Collect batch scores as tensors
+    batch_scores = []
+    
+    # ---- Stream train set, compute per-sample TRAIN grads (CE) & dot ----
+    for batch in tqdm(train_loader, desc="Train batches (per-sample grads)", ascii=True, dynamic_ncols=True):
+        input_ids = batch["input_ids"].to(device)
+        token_type_ids = batch["token_type_ids"].to(device)
+        attention_mask = batch["attention_mask"].to(device)
+        labels = batch["labels"].to(device)
+
+        # Compute per-sample TRAIN gradients for this batch
+        batch_g_tree = per_sample_grads_train(params, buffers, input_ids, token_type_ids, attention_mask, labels)
+
+        # Flatten to matrix [B, P] and keep on GPU for speed
+        G_train = grads_to_vec_batch(batch_g_tree)  # [B, P] on GPU
+
+        # Batch-wise dot against all test vectors on GPU -> [T, B], then move to CPU
+        with torch.no_grad():
+            dots_TB = torch.einsum('tp,bp->tb', test_grads, G_train)  # [T, B] on GPU
+            batch_scores.append(dots_TB.cpu())  # Move only final scores to CPU
 
         del G_train, dots_TB, batch_g_tree
         torch.cuda.empty_cache()

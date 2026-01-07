@@ -5,7 +5,8 @@ based on cosine similarity of penultimate layer representations.
 
 This module provides:
 - PenultimateCapture: Hook-based feature extraction from the last flatten layer
-- compute_repsim_scores: Memory-efficient RepSim score computation
+- compute_repsim_scores: Memory-efficient RepSim score computation for image models
+- compute_repsim_scores_bert: Memory-efficient RepSim score computation for BERT/text models
 """
 
 from typing import List
@@ -133,6 +134,78 @@ def compute_repsim_scores(
         train_batch_normalized = F.normalize(train_batch_reps, p=2, dim=1)  # [B, D]
         
         # Compute cosine similarity using einsum (avoids transpose): [T, D] * [B, D] -> [T, B]
+        batch_similarity = torch.einsum('td,bd->tb', test_reps_normalized, train_batch_normalized)
+        
+        # Move to CPU immediately to save GPU memory
+        batch_scores.append(batch_similarity.cpu())
+
+    # Clean up the hook
+    cap.remove()
+
+    # Concatenate all batch scores along the train dimension
+    scores = torch.cat(batch_scores, dim=1)  # [T, N_train]
+    
+    return scores
+
+
+@torch.no_grad()
+def compute_repsim_scores_bert(
+    model: nn.Module,
+    train_loader: DataLoader,
+    test_loader: DataLoader,
+    device: torch.device | str = "cpu"
+) -> torch.Tensor:
+    """
+    Compute RepSim (cosine similarity) scores for BERT/HuggingFace text classification models.
+    
+    This function:
+    1. Computes test representations (assumes small test set)
+    2. Processes train data batch-by-batch to avoid memory issues
+    3. Computes cosine similarities incrementally
+    4. Returns scores on CPU
+    
+    Args:
+        model: The trained BERT model (HuggingFace format with input_ids, token_type_ids, attention_mask)
+        train_loader: DataLoader for training data (dict batches from HuggingFace datasets)
+        test_loader: DataLoader for test data (small subset, kept in memory)
+        device: Device to run computations on
+        
+    Returns:
+        scores: [T, N_train] similarity matrix on CPU where T is number of test samples
+               and N_train is number of training samples
+    """
+    model.eval()
+    
+    # Create a PenultimateCapture instance - hooks onto classifier layer
+    cap = PenultimateCapture(model)
+    
+    # Compute test representations using the shared hook
+    test_reps: List[torch.Tensor] = []
+    for batch in tqdm(test_loader, desc="Test featurizing", ascii=True, dynamic_ncols=True, leave=False):
+        _ = model(
+            input_ids=batch["input_ids"].to(device),
+            token_type_ids=batch["token_type_ids"].to(device),
+            attention_mask=batch["attention_mask"].to(device),
+        )
+        test_reps.append(cap.get().cpu())
+
+    test_reps_sel = torch.cat(test_reps, dim=0)  # [T, D]
+    test_reps_normalized = F.normalize(test_reps_sel, p=2, dim=1).to(device)  # [T, D] on GPU
+
+    # Reuse the same hook for train processing
+    batch_scores: List[torch.Tensor] = []
+    for batch in tqdm(train_loader, desc="Train RepSim batch-wise", ascii=True, dynamic_ncols=True, leave=False):
+        _ = model(
+            input_ids=batch["input_ids"].to(device),
+            token_type_ids=batch["token_type_ids"].to(device),
+            attention_mask=batch["attention_mask"].to(device),
+        )
+        
+        # Get batch representations and normalize
+        train_batch_reps = cap.get()  # [B, D] on GPU
+        train_batch_normalized = F.normalize(train_batch_reps, p=2, dim=1)  # [B, D]
+        
+        # Compute cosine similarity using einsum: [T, D] * [B, D] -> [T, B]
         batch_similarity = torch.einsum('td,bd->tb', test_reps_normalized, train_batch_normalized)
         
         # Move to CPU immediately to save GPU memory

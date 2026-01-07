@@ -4,9 +4,6 @@ Script to perform subset removal counterfactual evaluation for BERT on RTE datas
 Adapted from scripts_tda/tda_brittleness.py for text classification.
 
 Reference: https://github.com/pomonam/kronfluence/blob/main/examples/glue/run_counterfactual.py
-
-TODOs:
-- Missing tda_methods of RepSim, TracIn
 """
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")
@@ -49,6 +46,8 @@ from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_w
 from my_lib.linear import greedy_optimize_obj1_ws, greedy_optimize_obj2_ws
 from my_lib.kroninfluence_utils import TextClassificationTask
 from my_lib.nn import convert_to_ntk
+from my_lib.repsim import compute_repsim_scores_bert
+from my_lib.tracin import compute_tracin_final_scores_bert
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -704,6 +703,100 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         
         return subset_removal_indices_all
     
+    elif tda_method == 'repsim':
+        print(f"Computing RepSim scores for test example {idx_test}...")
+        
+        # Create single-example test dataset
+        test_dataset = get_glue_dataset(data_name=DATASET_NAME, split="valid", indices=[idx_test])
+        
+        # Create data loaders
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=512,  # Larger batch size for RepSim (no gradient computation)
+            shuffle=False,
+            collate_fn=default_data_collator,
+        )
+        test_loader = DataLoader(
+            test_dataset,
+            batch_size=1,
+            shuffle=False,
+            collate_fn=default_data_collator,
+        )
+        
+        # Ensure model is in eval mode and float32 precision
+        model.eval()
+        model.float()
+        
+        # Compute RepSim scores using BERT-specific helper function
+        print(f"Computing RepSim scores between training data and test example {idx_test}...")
+        scores = compute_repsim_scores_bert(model, train_loader, test_loader, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Extract scores for our single target (shape should be [1, num_train])
+        target_scores = scores[0, :]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples (highest cosine similarity)
+        if same_class_selection:
+            same_class_scores = target_scores[same_class_indices]
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest RepSim scoring examples")
+        
+        return subset_removal_indices_all
+    
+    elif tda_method == 'tracin':
+        print(f"Computing TracIn scores for test example {idx_test}...")
+        
+        # Create single-example test dataset
+        test_dataset = get_glue_dataset(data_name=DATASET_NAME, split="valid", indices=[idx_test])
+        
+        # Create data loaders (optimized batch size for per-sample gradient computation)
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=16,  # Optimized batch size for GPU memory efficiency and speed
+            shuffle=False,
+            collate_fn=default_data_collator,
+        )
+        test_loader = DataLoader(
+            test_dataset,
+            batch_size=1,
+            shuffle=False,
+            collate_fn=default_data_collator,
+        )
+        
+        # Reconstruct model with eager attention for torch.func compatibility
+        # (SDPA attention uses data-dependent control flow incompatible with vmap)
+        tracin_model = construct_bert(data_name=DATASET_NAME, use_eager_attention=True)
+        tracin_model.load_state_dict(model.state_dict())
+        tracin_model.eval()
+        tracin_model.to(device)
+        tracin_model.float()
+        
+        # Compute TracIn scores using BERT-specific helper function
+        print(f"Computing TracIn scores between training data and test example {idx_test}...")
+        scores = compute_tracin_final_scores_bert(tracin_model, train_loader, test_loader, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Extract scores for our single target (shape should be [1, num_train])
+        target_scores = scores[0, :]  # Get scores for the single target
+        
+        # Get indices of highest scoring training examples (highest TracIn influence)
+        if same_class_selection:
+            same_class_scores = target_scores[same_class_indices]
+            same_class_highest_indices = np.argsort(same_class_scores)[-max_subset_size:][::-1]
+            subset_removal_indices_all = [same_class_indices[i] for i in same_class_highest_indices]
+            print(f"Selected {len(subset_removal_indices_all)} highest TracIn scoring examples from class {test_label}")
+        else:
+            highest_scoring_indices = np.argsort(target_scores)[-max_subset_size:][::-1]
+            subset_removal_indices_all = highest_scoring_indices.tolist()
+            print(f"Selected {len(subset_removal_indices_all)} highest TracIn scoring examples")
+        
+        return subset_removal_indices_all
+    
     else:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
 
@@ -933,7 +1026,8 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
         result_dict["obs_noise"] = obs_noise
         result_dict["ntk_parameterization"] = NTK_PARAMETERIZATION
     
-    if tda_method != 'random':
+    # Only add proj_dim for methods that use TRAK projection
+    if tda_method in ['trak', 'infogain', 'infogain_approx', 'infoloss']:
         result_dict["proj_dim"] = TRAK_PROJ_DIM
     
     export_results(result_dict, same_class_selection)
@@ -943,7 +1037,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="TDA subset removal evaluation for BERT on RTE")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
     parser.add_argument("--tda_method", type=str, default='random', 
-                        choices=['random', 'trak', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence'], 
+                        choices=['random', 'trak', 'infogain', 'infogain_approx', 'infoloss', 'kroninfluence', 'repsim', 'tracin'], 
                         help="TDA method to use")
     parser.add_argument("--idx_query", type=int, default=0, 
                         help="Query index rank (selects idx_query-th correctly classified test example)")

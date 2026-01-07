@@ -65,9 +65,8 @@ WEIGHT_DECAY = 0.01
 NUM_TRAIN_EPOCHS = 3
 
 # TRAK settings (from demo_bert/run_traker.py)
-TRAK_TRAIN_BATCH_SIZE = 8
-TRAK_PROJ_DIM = 4096
-TRAK_PROJ_MAX_BATCH_SIZE = 16
+TRAK_TRAIN_BATCH_SIZE = 16 #8
+TRAK_PROJ_DIM = 2048 #4096
 
 # Kroninfluence settings (from demo_bert/analyze.py)
 KRONINFLUENCE_TRAIN_BATCH_SIZE = 64

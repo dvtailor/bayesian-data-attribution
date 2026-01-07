@@ -34,7 +34,8 @@ tda_method="$1"
 if [[ "$tda_method" == "infogain" || "$tda_method" == "infoloss" ]]; then
     obs_noise=1e2
 elif [[ "$tda_method" == "infogain_approx" ]]; then
-    obs_noise=1e1
+    # obs_noise=1e1
+    obs_noise=1e2
 else
     obs_noise=1e-6
 fi

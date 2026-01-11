@@ -65,8 +65,7 @@ WEIGHT_DECAY = 0.01
 NUM_TRAIN_EPOCHS = 3
 
 # TRAK settings (from demo_bert/run_traker.py)
-TRAK_TRAIN_BATCH_SIZE = 16 #8
-TRAK_PROJ_DIM = 2048 #4096
+TRAK_TRAIN_BATCH_SIZE = 16
 
 # Kroninfluence settings (from demo_bert/analyze.py)
 KRONINFLUENCE_TRAIN_BATCH_SIZE = 64
@@ -324,7 +323,7 @@ def retry_greedy_optimization(func, features_train, test_feature, max_subset_siz
 # --------------------------------------------------------------------------- #
 #  Helper to get subset removal indices
 # --------------------------------------------------------------------------- #
-def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, temp_save_dir, obs_noise, proj_max_batch_size, test_label, same_class_selection, train_dataset):
+def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, model, temp_save_dir, obs_noise, proj_max_batch_size, test_label, same_class_selection, train_dataset, proj_dim):
     """
     Get indices for subset removal based on TDA method.
     
@@ -340,6 +339,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         test_label (int): Test example's class label
         same_class_selection (bool): Flag for same class selection logic
         train_dataset: HuggingFace dataset for training
+        proj_dim (int): TRAK projection dimensionality
     
     Returns:
         list: List of train indices to remove
@@ -413,7 +413,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             model=wrapped_model,
             task='text_classification',
             save_dir=save_dir,
-            proj_dim=TRAK_PROJ_DIM,
+            proj_dim=proj_dim,
             train_set_size=num_train,
             device=device,
             use_half_precision=False,
@@ -511,7 +511,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
         wrapped_model.eval()
         wrapped_model.to(device)
         
-        print(f"Computing TRAK projected jacobian features for logit {test_label} with proj_dim={TRAK_PROJ_DIM}")
+        print(f"Computing TRAK projected jacobian features for logit {test_label} with proj_dim={proj_dim}")
         
         # Set up TRAKer for the specific logit corresponding to test label
         grad_wrt = get_linear_layer_params(wrapped_model) if LINEAR_LAYERS_ONLY else None
@@ -519,7 +519,7 @@ def get_subset_removal_indices(tda_method, idx_test, max_subset_size, seed, mode
             model=wrapped_model,
             task=TextClassificationKthLogitModelOutput(k=test_label),
             save_dir=save_dir,
-            proj_dim=TRAK_PROJ_DIM,
+            proj_dim=proj_dim,
             train_set_size=num_train,
             device=device,
             use_half_precision=False,
@@ -829,7 +829,7 @@ def export_results(result_dict, same_class_selection=False):
 # --------------------------------------------------------------------------- #
 #  Main function
 # --------------------------------------------------------------------------- #
-def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_size, same_class_selection):
+def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_size, same_class_selection, proj_dim):
     
     print(f"Starting BERT RTE TDA evaluation with:")
     print(f"  Dataset: {DATASET_NAME}")
@@ -837,6 +837,7 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
     print(f"  TDA method: {tda_method}")
     print(f"  Query index rank: {idx_query}")
     print(f"  Subset removal sizes: {SUBSET_SIZE_REMOVAL_LST}")
+    print(f"  Projection dimensionality: {proj_dim}")
     print(f"  Projection max batch size: {proj_max_batch_size}")
     print(f"  NTK parameterization: {NTK_PARAMETERIZATION}")
     print(f"  Linear layers only: {LINEAR_LAYERS_ONLY}")
@@ -929,7 +930,8 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
         proj_max_batch_size=proj_max_batch_size,
         test_label=selected_label,
         same_class_selection=same_class_selection,
-        train_dataset=train_dataset
+        train_dataset=train_dataset,
+        proj_dim=proj_dim
     )
     
     print(f"Generated {len(subset_removal_indices_all)} indices for subset removal using {tda_method} method")
@@ -1027,7 +1029,7 @@ def main(seed, tda_method, idx_query, temp_save_dir, obs_noise, proj_max_batch_s
     
     # Only add proj_dim for methods that use TRAK projection
     if tda_method in ['trak', 'infogain', 'infogain_approx', 'infoloss']:
-        result_dict["proj_dim"] = TRAK_PROJ_DIM
+        result_dict["proj_dim"] = proj_dim
     
     export_results(result_dict, same_class_selection)
 
@@ -1044,6 +1046,9 @@ if __name__ == "__main__":
                         help="Temporary directory for saving intermediate files")
     parser.add_argument("--obs_noise", type=float, default=1e4,
                         help="Starting observation noise for info-gain methods (default: 1e4)")
+    parser.add_argument("--proj_dim", type=int, default=4096,
+                        choices=[1024, 2048, 4096, 8192, 20480],
+                        help="TRAK projection dimensionality (default: 4096)")
     parser.add_argument("--proj_max_batch_size", type=int, default=16, choices=[8, 16, 32],
                         help="Maximum batch size for TRAK projection (default: 16)")
     parser.add_argument("--same_class_selection", action="store_true", default=False,

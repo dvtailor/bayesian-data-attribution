@@ -4,7 +4,7 @@
 #$ -j y
 #$ -jc gpu-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
-#$ -t 1-375
+#$ -t 1-975
 # NOTE: Update -t based on tuning mode:
 #       MODE 1 (tune proj_dim): 1-375 (3 seeds × 5 proj_dim × 25 queries)
 #       MODE 2 (tune obs_noise): 1-975 (3 seeds × 13 obs_noise × 25 queries)
@@ -52,36 +52,36 @@ N_QUERY=25
 # Tuning: proj_dim in [1024, 2048, 4096, 8192, 20480]
 # Total jobs = 3 seeds × 5 proj_dim × 25 queries = 375
 
-OBS_NOISE=1e2  # Fixed
-PROJ_DIM_ARRAY=(1024 2048 4096 8192 20480)
-N_PROJ_DIM=${#PROJ_DIM_ARRAY[@]}
-
-task_index=$((SGE_TASK_ID - 1))
-seed_index=$((task_index / (N_PROJ_DIM * N_QUERY)))
-remaining=$((task_index % (N_PROJ_DIM * N_QUERY)))
-proj_dim_index=$((remaining / N_QUERY))
-idx_query=$((remaining % N_QUERY))
-
-seed=${SEEDS[$seed_index]}
-proj_dim=${PROJ_DIM_ARRAY[$proj_dim_index]}
-
-# --- MODE 2: Tune observation noise (obs_noise) ---
-# Fixed: proj_dim = 4096
-# Tuning: obs_noise in [1e-6, 1e-5, ..., 1e6]
-# Total jobs = 3 seeds × 13 obs_noise × 25 queries = 975
-
-# PROJ_DIM=4096  # Fixed
-# OBS_NOISE_ARRAY=(1e-6 1e-5 1e-4 1e-3 1e-2 1e-1 1e0 1e1 1e2 1e3 1e4 1e5 1e6)
-# N_OBS_NOISE=${#OBS_NOISE_ARRAY[@]}
+# OBS_NOISE=1e2  # Fixed
+# PROJ_DIM_ARRAY=(1024 2048 4096 8192 20480)
+# N_PROJ_DIM=${#PROJ_DIM_ARRAY[@]}
 # 
 # task_index=$((SGE_TASK_ID - 1))
-# seed_index=$((task_index / (N_OBS_NOISE * N_QUERY)))
-# remaining=$((task_index % (N_OBS_NOISE * N_QUERY)))
-# obs_noise_index=$((remaining / N_QUERY))
+# seed_index=$((task_index / (N_PROJ_DIM * N_QUERY)))
+# remaining=$((task_index % (N_PROJ_DIM * N_QUERY)))
+# proj_dim_index=$((remaining / N_QUERY))
 # idx_query=$((remaining % N_QUERY))
 # 
 # seed=${SEEDS[$seed_index]}
-# obs_noise=${OBS_NOISE_ARRAY[$obs_noise_index]}
+# proj_dim=${PROJ_DIM_ARRAY[$proj_dim_index]}
+
+# --- MODE 2: Tune observation noise (obs_noise) ---
+# Fixed: proj_dim = 20480
+# Tuning: obs_noise in [1e-6, 1e-5, ..., 1e6]
+# Total jobs = 3 seeds × 13 obs_noise × 25 queries = 975
+
+PROJ_DIM=20480  # Fixed
+OBS_NOISE_ARRAY=(1e-6 1e-5 1e-4 1e-3 1e-2 1e-1 1e0 1e1 1e2 1e3 1e4 1e5 1e6)
+N_OBS_NOISE=${#OBS_NOISE_ARRAY[@]}
+
+task_index=$((SGE_TASK_ID - 1))
+seed_index=$((task_index / (N_OBS_NOISE * N_QUERY)))
+remaining=$((task_index % (N_OBS_NOISE * N_QUERY)))
+obs_noise_index=$((remaining / N_QUERY))
+idx_query=$((remaining % N_QUERY))
+
+seed=${SEEDS[$seed_index]}
+obs_noise=${OBS_NOISE_ARRAY[$obs_noise_index]}
 
 # ============================================================================
 

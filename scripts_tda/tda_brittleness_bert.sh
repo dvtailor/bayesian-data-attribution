@@ -31,13 +31,21 @@ fi
 tda_method="$1"
 
 # Set obs_noise based on tda_method
-if [[ "$tda_method" == "infogain" || "$tda_method" == "infoloss" ]]; then
-    obs_noise=1e2
-elif [[ "$tda_method" == "infogain_approx" ]]; then
-    # obs_noise=1e1
-    obs_noise=1e2
+if [[ "$tda_method" == "infoloss" ]]; then
+    obs_noise=1e0
+elif [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
+    obs_noise=1e-4
 else
     obs_noise=1e-6
+fi
+
+# Set proj_dim based on tda_method
+if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" || "$tda_method" == "infoloss" ]]; then
+    proj_dim=20480
+elif [[ "$tda_method" == "trak" ]]; then
+    proj_dim=2048
+else
+    proj_dim=4096
 fi
 
 SEEDS=(1071 6637 3918 4420 5251)
@@ -72,6 +80,7 @@ command="python tda_brittleness_bert.py \
             --idx_query=\"${idx_query}\" \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \
             --obs_noise=\"${obs_noise}\" \
+            --proj_dim=\"${proj_dim}\" \
             --seed=\"${seed}\""
 
 # Add same_class_selection flag if it's set to true

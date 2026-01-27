@@ -43,7 +43,8 @@ fi
 if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" || "$tda_method" == "infoloss" ]]; then
     proj_dim=20480
 elif [[ "$tda_method" == "trak" ]]; then
-    proj_dim=2048
+    # proj_dim=2048
+    proj_dim=20480
 else
     proj_dim=4096
 fi

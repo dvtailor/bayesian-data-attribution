@@ -58,10 +58,9 @@ NUM_TRAIN_EPOCHS = 3
 
 # TRAK settings (from demo_bert/run_traker.py)
 TRAK_TRAIN_BATCH_SIZE = 16
-TRAK_PROJ_DIM = 4096
 
 # NTK Parameterization for BERT/Transformer
-NTK_PARAMETERIZATION = True
+NTK_PARAMETERIZATION = False
 
 # Linear layers only flag for TRAK gradient computation (similar to kroninfluence)
 LINEAR_LAYERS_ONLY = False

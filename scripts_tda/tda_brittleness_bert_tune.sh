@@ -2,7 +2,7 @@
 #$ -S /bin/bash
 #$ -cwd
 #$ -j y
-#$ -jc gpu-container_g1.24h
+#$ -jc gpub-container_g1.24h
 #$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
 #$ -t 1-975
 # NOTE: Update -t based on tuning mode:

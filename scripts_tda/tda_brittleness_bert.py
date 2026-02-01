@@ -74,10 +74,10 @@ KRONINFLUENCE_TRAIN_BATCH_SIZE = 64
 SUBSET_SIZE_REMOVAL_LST = [20,40,60,80,100,120]
 
 # NTK Parameterization for BERT/Transformer
-NTK_PARAMETERIZATION = True
+NTK_PARAMETERIZATION = False
 
 # Linear layers only flag for TRAK gradient computation (similar to kroninfluence)
-LINEAR_LAYERS_ONLY = False
+LINEAR_LAYERS_ONLY = True
 
 
 # --------------------------------------------------------------------------- #

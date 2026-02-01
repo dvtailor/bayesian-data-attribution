@@ -63,7 +63,7 @@ TRAK_TRAIN_BATCH_SIZE = 16
 NTK_PARAMETERIZATION = False
 
 # Linear layers only flag for TRAK gradient computation (similar to kroninfluence)
-LINEAR_LAYERS_ONLY = True
+LINEAR_LAYERS_ONLY = False
 
 
 # --------------------------------------------------------------------------- #

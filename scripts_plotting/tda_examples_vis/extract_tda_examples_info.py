@@ -1,5 +1,5 @@
 '''
-Extract TDA attribution information for test examples.
+Extract TDA attribution information for test examples (Appendix visualization).
 This script computes attribution sets for three test examples using multiple TDA methods:
 - Information Gain (info_gain)
 - Information Gain with Variance Approximation (info_gain_variance_approx)
@@ -10,7 +10,7 @@ This script computes attribution sets for three test examples using multiple TDA
 - RepSim (repsim)
 - TracIn (tracin)
 
-The results are saved to a summary file for later visualization.
+The results are saved to a summary file for later visualization in the appendix.
 '''
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")

@@ -28,8 +28,14 @@ fi
 tda_method="$1"
 DATASET="cifar10"
 
-# Set obs_noise
-obs_noise=1e5
+# Set obs_noise based on tda_method
+if [ "${tda_method}" == "infoloss" ]; then
+    obs_noise=1e4
+elif [ "${tda_method}" == "infogain" ] || [ "${tda_method}" == "infogain_approx" ]; then
+    obs_noise=1e3
+else
+    obs_noise=1e5
+fi
 
 SEEDS=(1071 6637 3918 4420 5251)
 

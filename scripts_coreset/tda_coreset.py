@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Script to perform coreset-based evaluation for training data attribution (TDA) methods.
-Uses the hyperparameter tuning partition of the test set as the query set for attribution,
-then trains on the attributed subsets and evaluates on the main test partition.
+Subsamples a query set from the test partition for attribution, then trains on the
+attributed subsets and evaluates on the remaining (disjoint) test examples.
 """
 import os
 os.environ.setdefault("PYTHONHASHSEED", "0")
@@ -135,9 +135,9 @@ def get_class_breakdown(train_dataset, subset_indices):
 def compute_attribution_scores(dataset, tda_method, seed, model, data_path, 
                                proj_max_batch_size, temp_save_dir, 
                                kroninfluence_train_batch_size, obs_noise,
-                               max_subset_size):
+                               max_subset_size, query_dataset):
     """
-    Compute attribution scores for the query set (test_hyperparam partition).
+    Compute attribution scores for the provided query set.
     Returns averaged scores over all query examples, or indices directly for greedy methods.
     
     Args:
@@ -151,6 +151,7 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         kroninfluence_train_batch_size (int): Batch size for kroninfluence
         obs_noise (float): Observation noise for info-gain methods
         max_subset_size (int): Maximum subset size (needed for greedy methods)
+        query_dataset: Dataset to use as the query set for attribution (pre-subsampled)
     
     Returns:
         For score-based methods: np.ndarray of averaged attribution scores
@@ -178,9 +179,6 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         
         loader_train = loaders['train']
         
-        # Subsample query set for computational efficiency
-        full_query_dataset = loaders['test_hyperparam'].dataset
-        query_dataset, _ = subsample_dataset(full_query_dataset, QUERY_SUBSAMPLE_SIZE, seed)
         loader_query = torch.utils.data.DataLoader(
             query_dataset,
             batch_size=batch_size,
@@ -190,7 +188,7 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         )
         
         num_query = len(query_dataset)
-        print(f"Query set size (subsampled): {num_query} (from {len(full_query_dataset)})")
+        print(f"Query set size: {num_query}")
         
         # Set up temporary directory for TRAK results
         hash_input = f"{dataset}_{tda_method}_{seed}_coreset"
@@ -276,13 +274,9 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         
         # Extract datasets from loaders
         train_dataset = loaders['train'].dataset
-        full_query_dataset = loaders['test_hyperparam'].dataset
-        
-        # Subsample query set for computational efficiency
-        query_dataset, query_subsample_indices = subsample_dataset(full_query_dataset, QUERY_SUBSAMPLE_SIZE, seed)
         
         num_query = len(query_dataset)
-        print(f"Query set size (subsampled): {num_query} (from {len(full_query_dataset)})")
+        print(f"Query set size: {num_query}")
         
         # Set up temporary directory for Kroninfluence results
         hash_input = f"{dataset}_{tda_method}_{seed}_coreset"
@@ -375,9 +369,6 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         
         loader_train = loaders['train']
         
-        # Subsample query set for computational efficiency
-        full_query_dataset = loaders['test_hyperparam'].dataset
-        query_dataset, _ = subsample_dataset(full_query_dataset, QUERY_SUBSAMPLE_SIZE, seed)
         loader_query = torch.utils.data.DataLoader(
             query_dataset,
             batch_size=batch_size,
@@ -387,7 +378,7 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         )
         
         num_query = len(query_dataset)
-        print(f"Query set size (subsampled): {num_query} (from {len(full_query_dataset)})")
+        print(f"Query set size: {num_query}")
         
         # Set up temporary directory for TRAK intermediate files
         ntk_suffix = "_ntk" if NTK_PARAMETERIZATION else ""
@@ -644,7 +635,23 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
         seed=seed,
         num_epochs=epochs
     )
-    
+
+    # Split test partition into a query set (for attribution) and an eval set (for evaluation).
+    # The two sets are disjoint: query examples are never used for evaluation.
+    test_dataset = loaders['test'].dataset
+    query_dataset, query_subsample_indices = subsample_dataset(test_dataset, QUERY_SUBSAMPLE_SIZE, seed)
+    query_index_set = set(query_subsample_indices)
+    eval_indices = [i for i in range(len(test_dataset)) if i not in query_index_set]
+    eval_dataset = torch.utils.data.Subset(test_dataset, eval_indices)
+    eval_loader = torch.utils.data.DataLoader(
+        eval_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=min(4, os.cpu_count() or 1),
+        pin_memory=True
+    )
+    print(f"Test partition split: {len(query_dataset)} query examples, {len(eval_dataset)} eval examples")
+
     # Construct and train model
     model = construct_rn9()
     model = model.to(memory_format=torch.channels_last).to(device)
@@ -655,17 +662,16 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
     model = train(dataset, model, loaders['train'], epochs=epochs)
     print("Initial training complete!")
     
-    # Compute baseline test accuracy on the main test partition
+    # Compute baseline test accuracy on the eval partition (disjoint from query set)
     print("\nComputing baseline test accuracy...")
     model.eval()
     model.float()
     
-    test_loader = loaders['test']
     correct = 0
     total = 0
     
     with torch.no_grad():
-        for images, labels in tqdm(test_loader, desc="Evaluating on test set", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
+        for images, labels in tqdm(eval_loader, desc="Evaluating on eval set", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             logits = model(images)
@@ -681,7 +687,7 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
     print("STEP 2: Performing data attribution with query set")
     print("="*50)
     
-    print(f"Query set: test_hyperparam partition (size: {len(loaders['test_hyperparam'].dataset)})")
+    print(f"Query set: {len(query_dataset)} examples subsampled from test partition (eval set: {len(eval_dataset)} examples)")
     
     max_subset_size = max(subset_size_lst)
     
@@ -697,7 +703,8 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
         temp_save_dir=temp_save_dir,
         kroninfluence_train_batch_size=kroninfluence_train_batch_size,
         obs_noise=obs_noise,
-        max_subset_size=max_subset_size
+        max_subset_size=max_subset_size,
+        query_dataset=query_dataset
     )
     
     # Get number of training examples
@@ -771,15 +778,14 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
         # Train on coreset (same number of epochs) - can use set_epoch=True now
         model_coreset = train(dataset, model_coreset, loaders_coreset['train'], epochs=epochs)
         
-        # Evaluate on the main test partition (NOT the query set)
+        # Evaluate on the eval partition (disjoint from query set)
         model_coreset.eval()
         
-        test_loader = loaders['test']
         correct = 0
         total = 0
         
         with torch.no_grad():
-            for images, labels in tqdm(test_loader, desc="Evaluating on test set", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
+            for images, labels in tqdm(eval_loader, desc="Evaluating on eval set", ascii=True, dynamic_ncols=True, leave=True, file=sys.stdout):
                 images = images.to(device, non_blocking=True)
                 labels = labels.to(device, non_blocking=True)
                 with autocast(device):

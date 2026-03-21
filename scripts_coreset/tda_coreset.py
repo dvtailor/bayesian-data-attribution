@@ -47,7 +47,7 @@ device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Global configuration
 EMBEDDING_DIM = 4096  # Projection dimension used consistently across TRAK and other methods
-NTK_PARAMETERIZATION = True  # Enable NTK parameterization for info-gain methods
+NTK_PARAMETERIZATION = False  # Enable NTK parameterization for info-gain methods
 QUERY_SUBSAMPLE_SIZE = 500  # Subsample query set to this size for computational efficiency
 
 # CIFAR-10 class names

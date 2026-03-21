@@ -18,14 +18,16 @@ export ftp_proxy=$MY_PROXY_URL
 
 # Check if tda_method argument is provided
 if [ $# -eq 0 ]; then
-    echo "Usage: $0 <tda_method>"
-    echo "Example: $0 random"
+    echo "Usage: $0 <tda_method> [class_balanced]"
+    echo "Example: $0 trak true"
     echo "Available methods: random, trak, kroninfluence, infogain, infogain_approx, infoloss"
+    echo "class_balanced: true/false (only for trak and kroninfluence; default: false)"
     exit 1
 fi
 
 # Get tda_method from command line argument
 tda_method="$1"
+CLASS_BALANCED="${2:-false}"
 DATASET="cifar10"
 
 # Set obs_noise based on tda_method
@@ -52,9 +54,15 @@ echo "tda_method: ${tda_method}"
 echo "dataset: ${DATASET}"
 echo "seed: ${seed}"
 echo "obs_noise: ${obs_noise}"
+echo "class_balanced: ${CLASS_BALANCED}"
 
 source $HOME/miniconda3/bin/activate tda
 cd $HOME/workspace_new/bayesian-data-attribution/scripts_coreset/
+
+CLASS_BALANCED_FLAG=""
+if [ "${CLASS_BALANCED}" == "true" ]; then
+    CLASS_BALANCED_FLAG="--class_balanced"
+fi
 
 command="python tda_coreset.py \
             --tda_method=\"${tda_method}\" \
@@ -63,7 +71,8 @@ command="python tda_coreset.py \
             --temp_save_dir=\"${TEMP_SAVE_DIR}\" \
             --proj_max_batch_size=\"${PROJ_MAX_BATCH_SIZE}\" \
             --obs_noise=\"${obs_noise}\" \
-            --kroninfluence_train_batch_size=\"${KRONINFLUENCE_TRAIN_BATCH_SIZE}\""
+            --kroninfluence_train_batch_size=\"${KRONINFLUENCE_TRAIN_BATCH_SIZE}\" \
+            ${CLASS_BALANCED_FLAG}"
 
 echo ${command}
 

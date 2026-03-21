@@ -537,7 +537,8 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
 # --------------------------------------------------------------------------- #
 #  Helper to select coreset indices based on attribution scores or indices
 # --------------------------------------------------------------------------- #
-def select_coreset_indices(tda_method, scores_or_indices, subset_size, seed, num_train):
+def select_coreset_indices(tda_method, scores_or_indices, subset_size, seed, num_train,
+                           class_balanced=False, train_labels=None):
     """
     Select coreset indices based on TDA method and attribution scores/indices.
     
@@ -547,10 +548,22 @@ def select_coreset_indices(tda_method, scores_or_indices, subset_size, seed, num
         subset_size (int): Size of the coreset to select
         seed (int): Random seed
         num_train (int): Total number of training examples
+        class_balanced (bool): If True, select top examples per class rather than globally.
+            Only supported for 'trak' and 'kroninfluence'.
+        train_labels (np.ndarray or None): Integer class label for each training example.
+            Required when class_balanced=True.
     
     Returns:
         list: Selected training indices
     """
+    if class_balanced and tda_method not in ('trak', 'kroninfluence'):
+        raise ValueError(
+            f"class_balanced=True is only supported for 'trak' and 'kroninfluence', "
+            f"not '{tda_method}'."
+        )
+    if class_balanced and train_labels is None:
+        raise ValueError("train_labels must be provided when class_balanced=True.")
+
     if tda_method == 'random':
         # Random selection
         random.seed(seed)
@@ -562,8 +575,50 @@ def select_coreset_indices(tda_method, scores_or_indices, subset_size, seed, num
         selected_indices = scores_or_indices[:subset_size]
         print(f"Using {len(selected_indices)} indices from greedy {tda_method} selection")
         return selected_indices
+    elif class_balanced:
+        # Class-balanced top-k for score-based methods (trak, kroninfluence).
+        # For each class pick the top (subset_size // n_classes) highest-scoring examples;
+        # distribute the remainder one-by-one to the classes with the highest next-best score.
+        scores = np.asarray(scores_or_indices)
+        labels = np.asarray(train_labels)
+        classes = np.unique(labels)
+        n_classes = len(classes)
+        base_per_class = subset_size // n_classes
+        remainder = subset_size % n_classes
+
+        # For each class, collect the best-scoring index that would fill the remainder slot
+        remainder_candidates = []  # (score_of_next_best, cls, idx)
+        selected_indices = []
+
+        for cls in classes:
+            cls_mask = labels == cls
+            cls_indices = np.where(cls_mask)[0]
+            cls_scores = scores[cls_indices]
+            # Sort descending by score
+            order = np.argsort(cls_scores)[::-1]
+            cls_indices_sorted = cls_indices[order]
+            cls_scores_sorted = cls_scores[order]
+
+            # Always take at least base_per_class
+            selected_indices.extend(cls_indices_sorted[:base_per_class].tolist())
+
+            # Track the next-best candidate for potential remainder allocation
+            if base_per_class < len(cls_indices_sorted):
+                remainder_candidates.append(
+                    (cls_scores_sorted[base_per_class], cls_indices_sorted[base_per_class])
+                )
+
+        # Fill remainder slots with globally highest next-best candidates
+        if remainder > 0 and remainder_candidates:
+            remainder_candidates.sort(key=lambda x: x[0], reverse=True)
+            for _, idx in remainder_candidates[:remainder]:
+                selected_indices.append(int(idx))
+
+        print(f"Class-balanced selection: {len(selected_indices)} training examples "
+              f"({base_per_class}+[0|1] per class across {n_classes} classes)")
+        return selected_indices
     else:
-        # For score-based methods (trak, kroninfluence), select highest scoring
+        # For score-based methods (trak, kroninfluence), select highest scoring globally
         highest_scoring_indices = np.argsort(scores_or_indices)[-subset_size:][::-1]  # Sort descending
         selected_indices = highest_scoring_indices.tolist()
         print(f"Selected {len(selected_indices)} highest scoring training examples")
@@ -599,8 +654,15 @@ def export_results(result_dict):
 #  Main function
 # --------------------------------------------------------------------------- #
 def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir, 
-         obs_noise, kroninfluence_train_batch_size):
+         obs_noise, kroninfluence_train_batch_size, class_balanced=False):
     
+    # class_balanced is only meaningful for score-based methods
+    if class_balanced and tda_method not in ('trak', 'kroninfluence'):
+        raise ValueError(
+            f"--class_balanced is only supported for 'trak' and 'kroninfluence', "
+            f"not '{tda_method}'."
+        )
+
     # Define subset sizes (coreset sizes to train on)
     subset_size_lst = [100, 200, 500, 1000, 2000, 5000]
     
@@ -608,6 +670,7 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
     print(f"  Dataset: {dataset}")
     print(f"  Seed: {seed}")
     print(f"  TDA method: {tda_method}")
+    print(f"  Class-balanced selection: {class_balanced}")
     print(f"  Projection max batch size: {proj_max_batch_size}")
     print(f"  Coreset sizes: {subset_size_lst}")
     print(f"  Query subsample size: {QUERY_SUBSAMPLE_SIZE}")
@@ -709,17 +772,19 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
     
     # Get number of training examples
     num_train = len(loaders['train'].dataset)
-    
-    # Select coreset indices based on attribution scores or indices
-    coreset_indices_all = select_coreset_indices(
-        tda_method=tda_method,
-        scores_or_indices=attribution_result,
-        subset_size=max_subset_size,
-        seed=seed,
-        num_train=num_train
-    )
-    
-    print(f"Generated {len(coreset_indices_all)} indices for coreset using {tda_method} method")
+
+    # For non-class-balanced methods pre-select all indices once at max size and slice later.
+    # For class-balanced, we must recompute per subset_size (the per-class allocation changes),
+    # so we defer selection into the per-subset loop below.
+    if not class_balanced:
+        coreset_indices_all = select_coreset_indices(
+            tda_method=tda_method,
+            scores_or_indices=attribution_result,
+            subset_size=max_subset_size,
+            seed=seed,
+            num_train=num_train
+        )
+        print(f"Generated {len(coreset_indices_all)} indices for coreset using {tda_method} method")
     
     # Step 3: Train on coreset and evaluate
     print("\n" + "="*50)
@@ -728,7 +793,7 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
     
     results = []
     
-    # Get the full train dataset for class breakdown
+    # Get the full train dataset for class breakdown (and label extraction)
     train_loader_full = create_loaders(dataset,
         data_path=data_path,
         batch_size=batch_size,
@@ -738,15 +803,32 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
         seed=seed
     )['train']
     train_dataset = train_loader_full.dataset
+
+    # Pre-extract train labels (needed for class-balanced selection and class breakdown)
+    if hasattr(train_dataset, 'targets'):
+        train_labels = np.array(train_dataset.targets)
+    else:
+        train_labels = np.array([train_dataset[i][1] for i in range(num_train)])
     
     for subset_size in subset_size_lst:
         print(f"\n--- Coreset size = {subset_size} ---")
         
-        # Extract first subset_size indices
-        coreset_indices = coreset_indices_all[:subset_size]
+        # Select coreset indices for this subset size
+        if class_balanced:
+            coreset_indices = select_coreset_indices(
+                tda_method=tda_method,
+                scores_or_indices=attribution_result,
+                subset_size=subset_size,
+                seed=seed,
+                num_train=num_train,
+                class_balanced=True,
+                train_labels=train_labels
+            )
+        else:
+            coreset_indices = coreset_indices_all[:subset_size]
         
         # Get class breakdown of the selected coreset
-        class_breakdown = get_class_breakdown(train_dataset, coreset_indices)
+        class_breakdown = dict(Counter(train_labels[coreset_indices].tolist()))
         print(f"Class breakdown of selected coreset:")
         for cls_idx in sorted(class_breakdown.keys()):
             count = class_breakdown[cls_idx]
@@ -805,11 +887,13 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
         })
     
     # Export results
-    run_id = f"seed={seed}|tda={tda_method}"
+    cb_suffix = "|class_balanced=True" if class_balanced else ""
+    run_id = f"seed={seed}|tda={tda_method}{cb_suffix}"
     result_dict = {
         "run_id": run_id,
         "seed": seed,
         "tda_method": tda_method,
+        "class_balanced": class_balanced,
         "dataset": dataset,
         "baseline_test_accuracy": float(baseline_test_acc),
         "subset_sizes": subset_size_lst,
@@ -851,6 +935,9 @@ if __name__ == "__main__":
                         help="Starting observation noise for info-gain methods (default: 1e-6)")
     parser.add_argument("--kroninfluence_train_batch_size", type=int, default=512,
                         help="Batch size for kroninfluence per_device_train_batch_size (default: 512)")
+    parser.add_argument("--class_balanced", action="store_true", default=False,
+                        help="Select coreset examples in a class-balanced manner (top-k per class). "
+                             "Only supported for 'trak' and 'kroninfluence'.")
     
     args = parser.parse_args()
     main(**vars(args))

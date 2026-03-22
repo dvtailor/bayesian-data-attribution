@@ -20,8 +20,8 @@ export ftp_proxy=$MY_PROXY_URL
 if [ $# -eq 0 ]; then
     echo "Usage: $0 <tda_method> [class_balanced]"
     echo "Example: $0 trak true"
-    echo "Available methods: random, trak, kroninfluence, infogain, infogain_approx, infoloss"
-    echo "class_balanced: true/false (only for trak and kroninfluence; default: false)"
+    echo "Available methods: random, trak, kroninfluence, infogain, infogain_approx, infoloss, repsim, tracin"
+    echo "class_balanced: true/false (only for trak, kroninfluence, repsim, and tracin; default: false)"
     exit 1
 fi
 

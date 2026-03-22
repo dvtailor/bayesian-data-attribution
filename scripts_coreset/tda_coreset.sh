@@ -33,8 +33,10 @@ DATASET="cifar10"
 # Set obs_noise based on tda_method
 if [ "${tda_method}" == "infoloss" ]; then
     obs_noise=1e4
-elif [ "${tda_method}" == "infogain" ] || [ "${tda_method}" == "infogain_approx" ]; then
+elif [ "${tda_method}" == "infogain" ]; then
     obs_noise=1e3
+elif [ "${tda_method}" == "infogain_approx" ]; then
+    obs_noise=1e5
 else
     obs_noise=1e5
 fi

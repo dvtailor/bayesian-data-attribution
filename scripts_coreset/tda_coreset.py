@@ -42,6 +42,8 @@ from my_lib.trak_extensions import CpuInvScoreComputer, compute_test_gradients_w
 from my_lib.kroninfluence_utils import ClassificationTask
 from my_lib.linear import greedy_optimize_obj1_ws_multiquery, greedy_optimize_obj2_ws_multiquery
 from my_lib.nn import convert_to_ntk
+from my_lib.repsim import compute_repsim_scores
+from my_lib.tracin import compute_tracin_final_scores_with_margin
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -530,6 +532,88 @@ def compute_attribution_scores(dataset, tda_method, seed, model, data_path,
         # Return indices directly for greedy methods
         return attributed_indices
     
+    elif tda_method == 'repsim':
+        print("Computing RepSim scores for query set...")
+        
+        batch_size = 512
+        loaders = create_loaders(dataset,
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,
+            drop_last_train=False,
+            shuffle_train=False,
+            seed=seed
+        )
+        
+        loader_train = loaders['train']
+        
+        loader_query = torch.utils.data.DataLoader(
+            query_dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=min(4, os.cpu_count() or 1),
+            pin_memory=True
+        )
+        
+        num_query = len(query_dataset)
+        print(f"Query set size: {num_query}")
+        
+        model.eval()
+        model.float()
+        
+        scores = compute_repsim_scores(model, loader_train, loader_query, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Average over query examples (axis 0) to get per-training-example scores
+        # scores shape: [num_query, num_train]
+        avg_scores = np.mean(scores, axis=0)
+        
+        print(f"RepSim scores shape: {scores.shape}")
+        print(f"Averaged scores shape: {avg_scores.shape}")
+        
+        return avg_scores
+    
+    elif tda_method == 'tracin':
+        print("Computing TracIn scores for query set...")
+        
+        batch_size = 256
+        loaders = create_loaders(dataset,
+            data_path=data_path,
+            batch_size=batch_size,
+            augment=False,
+            drop_last_train=False,
+            shuffle_train=False,
+            seed=seed
+        )
+        
+        loader_train = loaders['train']
+        
+        loader_query = torch.utils.data.DataLoader(
+            query_dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=min(4, os.cpu_count() or 1),
+            pin_memory=True
+        )
+        
+        num_query = len(query_dataset)
+        print(f"Query set size: {num_query}")
+        
+        model.eval()
+        model.float()
+        
+        scores = compute_tracin_final_scores_with_margin(model, loader_train, loader_query, device)
+        scores = scores.detach().cpu().numpy()
+        
+        # Average over query examples (axis 0) to get per-training-example scores
+        # scores shape: [num_query, num_train]
+        avg_scores = np.mean(scores, axis=0)
+        
+        print(f"TracIn scores shape: {scores.shape}")
+        print(f"Averaged scores shape: {avg_scores.shape}")
+        
+        return avg_scores
+    
     else:
         raise ValueError(f"Unsupported TDA method: {tda_method}")
 
@@ -556,9 +640,9 @@ def select_coreset_indices(tda_method, scores_or_indices, subset_size, seed, num
     Returns:
         list: Selected training indices
     """
-    if class_balanced and tda_method not in ('trak', 'kroninfluence'):
+    if class_balanced and tda_method not in ('trak', 'kroninfluence', 'repsim', 'tracin'):
         raise ValueError(
-            f"class_balanced=True is only supported for 'trak' and 'kroninfluence', "
+            f"class_balanced=True is only supported for 'trak', 'kroninfluence', 'repsim', and 'tracin', "
             f"not '{tda_method}'."
         )
     if class_balanced and train_labels is None:
@@ -657,9 +741,9 @@ def main(dataset, seed, tda_method, proj_max_batch_size, temp_save_dir,
          obs_noise, kroninfluence_train_batch_size, class_balanced=False):
     
     # class_balanced is only meaningful for score-based methods
-    if class_balanced and tda_method not in ('trak', 'kroninfluence'):
+    if class_balanced and tda_method not in ('trak', 'kroninfluence', 'repsim', 'tracin'):
         raise ValueError(
-            f"--class_balanced is only supported for 'trak' and 'kroninfluence', "
+            f"--class_balanced is only supported for 'trak', 'kroninfluence', 'repsim', and 'tracin', "
             f"not '{tda_method}'."
         )
 
@@ -925,7 +1009,7 @@ if __name__ == "__main__":
                         help="Dataset to use (default: cifar10)")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
     parser.add_argument("--tda_method", type=str, default='random', 
-                        choices=['random', 'trak', 'kroninfluence', 'infogain', 'infogain_approx', 'infoloss'], 
+                        choices=['random', 'trak', 'kroninfluence', 'infogain', 'infogain_approx', 'infoloss', 'repsim', 'tracin'], 
                         help="TDA method to use")
     parser.add_argument("--proj_max_batch_size", type=int, default=32, choices=[16, 32],
                         help="Maximum batch size for TRAK projection (default: 32)")
@@ -937,7 +1021,7 @@ if __name__ == "__main__":
                         help="Batch size for kroninfluence per_device_train_batch_size (default: 512)")
     parser.add_argument("--class_balanced", action="store_true", default=False,
                         help="Select coreset examples in a class-balanced manner (top-k per class). "
-                             "Only supported for 'trak' and 'kroninfluence'.")
+                             "Only supported for 'trak', 'kroninfluence', 'repsim', and 'tracin'.")
     
     args = parser.parse_args()
     main(**vars(args))

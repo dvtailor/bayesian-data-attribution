@@ -125,7 +125,7 @@ def compute_tracin_final_scores_with_margin(
     # ---- Pre-compute and hold TEST gradients (margin) on GPU using batch processing ----
     print("Computing test gradients (batched)...")
     
-    test_grads = None
+    test_grads_list = []
     for ims, labs in test_loader:
         ims = ims.to(device, non_blocking=True)
         labs = labs.to(device, non_blocking=True)
@@ -133,14 +133,15 @@ def compute_tracin_final_scores_with_margin(
         # Compute per-sample TEST gradients for this batch (dict[name]: [B, *])
         batch_g_tree = per_sample_grads_test(params, buffers, ims, labs)
         
-        # Flatten all test gradients to matrix [T, P] at once
-        test_grads = grads_to_vec_batch(batch_g_tree)  # [T, P]
+        # Flatten to [B, P] and accumulate across batches
+        test_grads_list.append(grads_to_vec_batch(batch_g_tree))
         
         del batch_g_tree
-        break  # Assuming single batch for test data as in original code
 
-    if test_grads is None:
+    if not test_grads_list:
         raise ValueError("No test data found in test_loader")
+    
+    test_grads = torch.cat(test_grads_list, dim=0)  # [T, P]
     
     # Collect batch scores as tensors
     batch_scores = []

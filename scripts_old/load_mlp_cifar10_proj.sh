@@ -5,7 +5,7 @@ source /opt/conda/etc/profile.d/conda.sh
 conda activate tda
 
 # Get the project root directory (parent of the directory containing this script)
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Change to project root directory to ensure Python script can be found
 cd "$PROJECT_ROOT"
@@ -94,7 +94,7 @@ run_job() {
     echo "Starting job: subset_size=${subset_size}, embedding_dim=${embedding_dim}, proj_dist=${proj_dist}, obs_noise_logspace=${OBS_NOISE_LOGSPACE}, n_repeats=${N_REPEATS}, GPU=${gpu_id}"
     
     # Build the command
-    local cmd="CUDA_VISIBLE_DEVICES=$gpu_id python scripts/mlp/load_mlp_cifar10_proj.py \
+    local cmd="CUDA_VISIBLE_DEVICES=$gpu_id python scripts_old/mlp/load_mlp_cifar10_proj.py \
         --obs_noise_logspace \"$OBS_NOISE_LOGSPACE\" \
         --subset_size \"$subset_size\" \
         --n_repeats \"$N_REPEATS\" \

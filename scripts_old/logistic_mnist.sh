@@ -15,7 +15,7 @@ conda activate tda
 # export NUMEXPR_NUM_THREADS=$MAX_THREADS
 
 # Get the project root directory (parent of the directory containing this script)
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Change to project root directory to ensure Python script can be found
 cd "$PROJECT_ROOT"
@@ -69,7 +69,7 @@ run_job() {
     echo "Starting job: obs_noise=${obs_noise}, subset_size=${subset_size}, test_point_outlier=${USE_TEST_POINT_OUTLIER}, n_repeats=${N_REPEATS}"
     
     # Build the command with conditional --test_point_outlier flag
-    local cmd="python scripts/logistic/logistic_mnist.py \
+    local cmd="python scripts_old/logistic/logistic_mnist.py \
         --obs_noise_logspace \"$obs_noise\" \
         --subset_size \"$subset_size\" \
         --n_repeats \"$N_REPEATS\" \

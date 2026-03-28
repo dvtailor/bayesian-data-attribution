@@ -5,7 +5,7 @@ source /opt/conda/etc/profile.d/conda.sh
 conda activate tda
 
 # Get the project root directory (parent of the directory containing this script)
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Change to project root directory to ensure Python script can be found
 cd "$PROJECT_ROOT"
@@ -83,7 +83,7 @@ run_job() {
     echo "Starting job: seed=${seed}, GPU=${gpu_id}"
     
     # Set CUDA_VISIBLE_DEVICES to use specific GPU
-    CUDA_VISIBLE_DEVICES=$gpu_id python scripts/mlp/train_mlp_cifar10.py \
+    CUDA_VISIBLE_DEVICES=$gpu_id python scripts_old/mlp/train_mlp_cifar10.py \
         --seed "$seed" \
         > "$output_file" 2>&1
     

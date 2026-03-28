@@ -1,0 +1,439 @@
+{
+  "config": {
+    "embedding_dim": 4096,
+    "subset_size": 10,
+    "seed": 0,
+    "ntk_parameterization": true,
+    "target_indices": [
+      7,
+      21,
+      22
+    ]
+  },
+  "attributions": {
+    "info_gain": {
+      "7": {
+        "train_indices": [
+          17208,
+          7232,
+          49667,
+          41327,
+          33759,
+          19834,
+          6526,
+          13049,
+          1766,
+          3341
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 1.5991714000701904
+      },
+      "21": {
+        "train_indices": [
+          37041,
+          29893,
+          24592,
+          30830,
+          25318,
+          33293,
+          3842,
+          42711,
+          7784,
+          10151
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 1.5381569862365723
+      },
+      "22": {
+        "train_indices": [
+          1813,
+          18409,
+          19813,
+          3688,
+          2839,
+          2235,
+          10055,
+          47384,
+          23994,
+          47623
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 1.535684585571289
+      }
+    },
+    "info_gain_variance_approx": {
+      "7": {
+        "train_indices": [
+          17208,
+          7232,
+          49667,
+          41327,
+          6526,
+          19834,
+          33759,
+          13049,
+          1766,
+          3341
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 1.5365982055664062
+      },
+      "21": {
+        "train_indices": [
+          37041,
+          29893,
+          24592,
+          30830,
+          25318,
+          33293,
+          3842,
+          42711,
+          7784,
+          2478
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 1.538578987121582
+      },
+      "22": {
+        "train_indices": [
+          1813,
+          18409,
+          19813,
+          3688,
+          2839,
+          2235,
+          10055,
+          47384,
+          23994,
+          47623
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 1.5386850833892822
+      }
+    },
+    "info_loss": {
+      "7": {
+        "train_indices": [
+          19834,
+          47976,
+          5159,
+          17208,
+          6145,
+          45350,
+          7232,
+          9130,
+          48884,
+          9431
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 2.266751766204834
+      },
+      "21": {
+        "train_indices": [
+          29893,
+          1522,
+          37041,
+          9920,
+          3842,
+          26051,
+          25318,
+          31904,
+          7784,
+          44545
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 2.267658233642578
+      },
+      "22": {
+        "train_indices": [
+          2839,
+          48195,
+          40067,
+          14303,
+          18409,
+          24806,
+          18853,
+          43364,
+          39561,
+          27023
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 2.267958402633667
+      }
+    },
+    "trak": {
+      "7": {
+        "train_indices": [
+          8589,
+          33017,
+          8395,
+          10926,
+          30579,
+          41699,
+          21855,
+          26157,
+          13277,
+          21068
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 20.74923761685689
+      },
+      "21": {
+        "train_indices": [
+          22123,
+          16379,
+          34726,
+          26820,
+          15053,
+          4634,
+          13158,
+          16216,
+          40111,
+          2007
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 20.74923761685689
+      },
+      "22": {
+        "train_indices": [
+          39225,
+          283,
+          41823,
+          34428,
+          46983,
+          49665,
+          6577,
+          47261,
+          24517,
+          34845
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 20.74923761685689
+      }
+    },
+    "trak_noq": {
+      "7": {
+        "train_indices": [
+          48723,
+          11319,
+          19834,
+          25035,
+          5882,
+          7232,
+          6145,
+          46075,
+          23323,
+          39483
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 15.622697909673056
+      },
+      "21": {
+        "train_indices": [
+          37041,
+          29893,
+          1522,
+          7784,
+          44545,
+          3842,
+          31904,
+          9920,
+          25318,
+          22123
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 15.622697909673056
+      },
+      "22": {
+        "train_indices": [
+          2839,
+          14303,
+          18409,
+          40962,
+          20498,
+          34425,
+          37290,
+          14305,
+          2976,
+          42665
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 15.622697909673056
+      }
+    },
+    "kroninfluence": {
+      "7": {
+        "train_indices": [
+          40074,
+          47756,
+          30176,
+          45305,
+          16367,
+          35340,
+          12014,
+          17317,
+          36881,
+          34033
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 32.41829045613607
+      },
+      "21": {
+        "train_indices": [
+          22123,
+          19438,
+          1522,
+          25083,
+          29803,
+          14187,
+          15053,
+          21686,
+          25624,
+          11008
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 32.41829045613607
+      },
+      "22": {
+        "train_indices": [
+          2085,
+          14396,
+          5946,
+          6894,
+          6710,
+          29265,
+          9452,
+          14957,
+          17671,
+          38972
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 32.41829045613607
+      }
+    },
+    "repsim": {
+      "7": {
+        "train_indices": [
+          15084,
+          30621,
+          19970,
+          35225,
+          38957,
+          1023,
+          1536,
+          13938,
+          13736,
+          12293
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 2.13297971089681
+      },
+      "21": {
+        "train_indices": [
+          32016,
+          29893,
+          44463,
+          6242,
+          25318,
+          37041,
+          25626,
+          22970,
+          24720,
+          41164
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 2.13297971089681
+      },
+      "22": {
+        "train_indices": [
+          2839,
+          22750,
+          18409,
+          30384,
+          14303,
+          23985,
+          6181,
+          30826,
+          19684,
+          27285
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 2.13297971089681
+      }
+    },
+    "tracin": {
+      "7": {
+        "train_indices": [
+          36881,
+          36582,
+          35340,
+          17317,
+          8589,
+          47756,
+          49143,
+          20514,
+          28730,
+          25904
+        ],
+        "test_label": 6,
+        "test_label_name": "frog",
+        "computation_time": 17.517298062642414
+      },
+      "21": {
+        "train_indices": [
+          392,
+          25083,
+          22716,
+          4665,
+          29803,
+          22123,
+          27176,
+          23056,
+          43805,
+          48458
+        ],
+        "test_label": 0,
+        "test_label_name": "airplane",
+        "computation_time": 17.517298062642414
+      },
+      "22": {
+        "train_indices": [
+          41823,
+          47408,
+          11914,
+          9452,
+          6894,
+          29265,
+          14396,
+          38972,
+          16038,
+          48018
+        ],
+        "test_label": 4,
+        "test_label_name": "deer",
+        "computation_time": 17.517298062642414
+      }
+    }
+  }
+}

@@ -210,3 +210,4 @@ checkpoints/
 archive/
 *.png
 *.pth
+*.pdf

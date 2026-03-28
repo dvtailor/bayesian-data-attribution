@@ -20,6 +20,9 @@ summary_path = Path(__file__).parent / "summaries" / "coreset_cifar10.json"
 with open(summary_path) as f:
     data = json.load(f)
 
+# When True, use class-balanced variant for methods that have one
+PREFER_CLASS_BALANCED = False
+
 meta = data["metadata"]
 subset_sizes = meta["subset_sizes"]
 
@@ -91,9 +94,12 @@ def style_kwargs(k):
 fig, ax = plt.subplots(1, 1, figsize=(3.25, 2.5), constrained_layout=True)
 
 for m in plot_order:
-    if m not in data["results"]:
+    key = m
+    if PREFER_CLASS_BALANCED and f"{m}_class_balanced" in data["results"]:
+        key = f"{m}_class_balanced"
+    if key not in data["results"]:
         continue
-    res = data["results"][m]
+    res = data["results"][key]
     ys = [res["accuracies"][str(s)] * 100 for s in subset_sizes]
     yerr = [res["standard_errors"][str(s)] * 100 for s in subset_sizes]
     is_prop = m in proposed

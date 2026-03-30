@@ -12,7 +12,7 @@ if project_root not in sys.path:
 
 # ---------- Style ----------
 mpl.rcParams.update({
-    "font.size": 9, "axes.labelsize": 9, "legend.fontsize": 9,
+    "font.size": 9, "axes.labelsize": 8, "legend.fontsize": 9,
     "xtick.labelsize": 8, "ytick.labelsize": 8,
     "axes.spines.top": False, "axes.spines.right": False,
     "axes.grid": True, "grid.linestyle": "-", "grid.alpha": 0.25,
@@ -61,7 +61,7 @@ def create_paper_ready_plot(results, subset_size_range, obs_noise, save_dir, par
     Create a paper-ready single plot showing exact vs approximation performance.
     """
     # Single column width for AISTATS paper
-    fig, ax = plt.subplots(1, 1, figsize=(3.25, 2.2), constrained_layout=True)
+    fig, ax = plt.subplots(1, 1, figsize=(3.25, 1.7), constrained_layout=True)
     
     # Filter subset sizes to only include those with data
     available_subset_sizes = [size for size in subset_size_range if size in results]
@@ -121,14 +121,13 @@ def create_paper_ready_plot(results, subset_size_range, obs_noise, save_dir, par
     ax.set_ylabel('Relative Information (\%)', color='gray')
     
     # Style grid and spines
-    ax.grid(axis="y")
-    ax.grid(axis="x", visible=False)
+    ax.grid(axis="both", alpha=0.2, linewidth=0.5)
     ax.spines["bottom"].set_color("gray")
     ax.spines["left"].set_color("gray")
     ax.tick_params(axis="both", colors="gray")
     
     # Add legend
-    leg = ax.legend(fontsize=9, loc='best',
+    leg = ax.legend(fontsize=8, loc='best',
                     frameon=False, borderpad=0.3, 
                     labelspacing=0.5, handlelength=1.5, handletextpad=0.4)
     for text in leg.get_texts():
@@ -151,7 +150,7 @@ def main():
     
     # Determine base directory
     results_subdir = f'mlp_cifar10_{parameterization}_{model_train_or_init}'
-    base_dir = os.path.join(project_root, 'results', results_subdir, f'test_point_{test_point_type}')
+    base_dir = os.path.join(project_root, 'results_old', results_subdir, f'test_point_{test_point_type}')
     
     subset_size_range = [1, 2, 5, 10, 22, 46, 100]
     

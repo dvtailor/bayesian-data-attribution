@@ -12,7 +12,7 @@ if project_root not in sys.path:
 
 # ---------- Style ----------
 mpl.rcParams.update({
-    "font.size": 9, "axes.labelsize": 9, "legend.fontsize": 9,
+    "font.size": 9, "axes.labelsize": 8, "legend.fontsize": 9,
     "xtick.labelsize": 8, "ytick.labelsize": 8,
     "axes.spines.top": False, "axes.spines.right": False,
     "axes.grid": True, "grid.linestyle": "-", "grid.alpha": 0.25,
@@ -83,7 +83,7 @@ def create_paper_ready_plot(results, subset_size_range, obs_noise_range, save_di
     Create a single plot with all subset sizes on the same axes in paper-ready format.
     """
     # Single column width for AISTATS paper
-    fig, ax = plt.subplots(1, 1, figsize=(3.25, 2.2), constrained_layout=True)
+    fig, ax = plt.subplots(1, 1, figsize=(3.25, 1.7), constrained_layout=True)
     
     # Define colors for different subset sizes using sequential red palette
     colors = plt.cm.Reds(np.linspace(0.3, 1.0, len(subset_size_range)))
@@ -124,16 +124,16 @@ def create_paper_ready_plot(results, subset_size_range, obs_noise_range, save_di
     ax.set_ylabel('Relative Information (\%)', color='gray')
     
     # Style grid and spines
-    ax.grid(axis="y")
-    ax.grid(axis="x", visible=False)
+    ax.grid(axis="both", alpha=0.2, linewidth=0.5)
     ax.spines["bottom"].set_color("gray")
     ax.spines["left"].set_color("gray")
     ax.tick_params(axis="both", colors="gray")
     
     # Add legend
-    leg = ax.legend(title='Subset size', fontsize=8, loc='best',
-                    frameon=False, title_fontsize=8, borderpad=0.3, 
-                    labelspacing=0.4, handlelength=1.5, handletextpad=0.4)
+    leg = ax.legend(title='Subset size', fontsize=7.5, loc='lower right',
+                    frameon=False, title_fontsize=7.5, borderpad=0.3,
+                    labelspacing=0.2, handlelength=1.5, handletextpad=0.4,
+                    borderaxespad=0.2)
     leg.get_title().set_color('gray')
     for text in leg.get_texts():
         text.set_color('gray')
@@ -155,7 +155,7 @@ def main():
     # Determine base directory based on parameterization and model_train_or_init
     results_subdir = f'mlp_cifar10_{parameterization}_{model_train_or_init}'
     
-    base_dir = os.path.join(project_root, 'results', results_subdir, f'test_point_{test_point_type}')
+    base_dir = os.path.join(project_root, 'results_old', results_subdir, f'test_point_{test_point_type}')
     
     # Parameters from load_mlp_cifar10.sh
     full_obs_noise_range = [6, 5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5, -6]

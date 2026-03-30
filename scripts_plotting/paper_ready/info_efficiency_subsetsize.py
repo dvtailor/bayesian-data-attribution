@@ -124,7 +124,7 @@ def create_paper_ready_plot(results, subset_size_range, obs_noise, save_dir, par
     ax.grid(axis="both", alpha=0.2, linewidth=0.5)
     ax.spines["bottom"].set_color("gray")
     ax.spines["left"].set_color("gray")
-    ax.tick_params(axis="both", colors="gray")
+    ax.tick_params(axis="both", which="both", colors="gray")
     
     # Add legend
     leg = ax.legend(fontsize=8, loc='best',

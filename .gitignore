@@ -204,7 +204,6 @@ __marimo__/
 # My additions
 *.DS_Store
 results/
-results_tda/
 data/
 out/
 checkpoints/

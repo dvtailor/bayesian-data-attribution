@@ -17,7 +17,7 @@ from pathlib import Path
 # Paths
 # ---------------------------------------------------------------------------
 project_root = Path(__file__).parent.parent.parent
-RESULTS_FILE = project_root / "results_coreset_main" / "coreset_cifar10.jsonl"
+RESULTS_FILE = project_root / "results_coreset" / "coreset_cifar10.jsonl"
 
 # ---------------------------------------------------------------------------
 # Which methods to plot and in what order

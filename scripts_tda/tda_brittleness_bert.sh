@@ -1,36 +1,43 @@
 #!/bin/bash
-#$ -S /bin/bash
-#$ -cwd
-#$ -j y
-#$ -jc gpub-container_g1.24h
-#$ -ac d=nvcr-cuda-11.8.0-ubuntu20.04
-#$ -t 1-250
+# Run the TDA brittleness experiment for BERT across seeds and query indices.
+#
+# Usage:
+#   bash tda_brittleness_bert.sh <tda_method> <task_id>
+#
+# Arguments:
+#   tda_method  TDA method to use (e.g. random, trak, infogain, infogain_approx, infoloss)
+#   task_id     1-based task index in [1, N_SEEDS * N_QUERY] used to determine
+#               which (seed, idx_query) pair to run. When submitting a job array
+#               on a cluster, pass the scheduler's task ID here (e.g. $SGE_TASK_ID).
+#
+# Configuration:
+#   TEMP_SAVE_DIR   Directory for temporary files  (default: /tmp/tda_scratch)
+#   SCRIPT_DIR      Directory containing tda_brittleness_bert.py
+#                   (default: directory of this script)
 
-# raiden initializations
-. /fefs/opt/dgx/env_set/nvcr-cuda11.8.0-cudnn8-ubuntu20.04.sh
-export MY_PROXY_URL="http://10.1.10.1:8080/"
-export HTTP_PROXY=$MY_PROXY_URL
-export HTTPS_PROXY=$MY_PROXY_URL
-export FTP_PROXY=$MY_PROXY_URL
-export http_proxy=$MY_PROXY_URL
-export https_proxy=$MY_PROXY_URL
-export ftp_proxy=$MY_PROXY_URL
+set -euo pipefail
 
-export HF_HOME=/data/gabi/$USER/huggingface
-export HF_HUB_CACHE="$HF_HOME/hub"
-export HF_DATASETS_CACHE="$HF_HOME/datasets"
+# ---------------------------------------------------------------------------
+# Configurable defaults (override via environment variables)
+# ---------------------------------------------------------------------------
+TEMP_SAVE_DIR="${TEMP_SAVE_DIR:-/tmp/tda_scratch}"
+SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
-# Check if tda_method argument is provided
-if [ $# -eq 0 ]; then
-    echo "Usage: $0 <tda_method>"
-    echo "Example: $0 random"
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
+if [ $# -lt 2 ]; then
+    echo "Usage: $0 <tda_method> <task_id>"
+    echo "Example: $0 random 1"
     exit 1
 fi
 
-# Get tda_method from command line argument
 tda_method="$1"
+task_id="$2"
 
-# Set obs_noise based on tda_method
+# ---------------------------------------------------------------------------
+# Method-specific hyperparameters
+# ---------------------------------------------------------------------------
 if [[ "$tda_method" == "infoloss" ]]; then
     obs_noise=1e2
 elif [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" ]]; then
@@ -39,41 +46,38 @@ else
     obs_noise=1e-6
 fi
 
-# Set proj_dim based on tda_method
 if [[ "$tda_method" == "infogain" || "$tda_method" == "infogain_approx" || "$tda_method" == "infoloss" ]]; then
     proj_dim=20480
 elif [[ "$tda_method" == "trak" ]]; then
-    # proj_dim=2048
     proj_dim=20480
 else
     proj_dim=4096
 fi
 
+# ---------------------------------------------------------------------------
+# Job array decomposition
+# ---------------------------------------------------------------------------
 SEEDS=(1071 6637 3918 4420 5251)
-
-PROJ_MAX_BATCH_SIZE=16 # on DGX nodes
-TEMP_SAVE_DIR="/home/dharmesh/scratch/"
+PROJ_MAX_BATCH_SIZE=16
 SAME_CLASS_SELECTION=true
-
-# Configuration for job array
 N_QUERY=50
 
-# Calculate seed and idx_query from SGE_TASK_ID (convert to 0-based indexing)
-task_index=$((SGE_TASK_ID - 1))
+task_index=$((task_id - 1))
 seed_index=$((task_index / N_QUERY))
 idx_query=$((task_index % N_QUERY))
-
-# Get the seed from the array
 seed=${SEEDS[$seed_index]}
 
-echo "SGE_TASK_ID: ${SGE_TASK_ID}"
-echo "tda_method: ${tda_method}"
-echo "seed: ${seed}"
-echo "idx_query: ${idx_query}"
+echo "task_id:              ${task_id}"
+echo "tda_method:           ${tda_method}"
+echo "seed:                 ${seed}"
+echo "idx_query:            ${idx_query}"
 echo "same_class_selection: ${SAME_CLASS_SELECTION}"
+echo "temp_save_dir:        ${TEMP_SAVE_DIR}"
 
-source $HOME/miniconda3/bin/activate tda
-cd $HOME/workspace_new/bayesian-data-attribution/scripts_tda/
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+cd "$SCRIPT_DIR"
 
 command="python tda_brittleness_bert.py \
             --tda_method=\"${tda_method}\" \
@@ -84,11 +88,9 @@ command="python tda_brittleness_bert.py \
             --proj_dim=\"${proj_dim}\" \
             --seed=\"${seed}\""
 
-# Add same_class_selection flag if it's set to true
 if [ "$SAME_CLASS_SELECTION" = "true" ]; then
     command="$command --same_class_selection"
 fi
-echo ${command}
 
+echo "${command}"
 eval $command
-

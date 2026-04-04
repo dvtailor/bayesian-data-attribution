@@ -1,6 +1,39 @@
 import torch
 
-from my_lib.gp import calculate_entropy
+JITTER = 1e-6
+
+
+def calculate_entropy(cov_matrix: torch.Tensor) -> torch.Tensor:
+    """
+    Differential entropy of a Gaussian given its covariance matrix.
+
+    • Scalar (shape []): H = ½ log(2 π e σ²)
+    • Univariate   (d = 1): H = ½ log(2 π e σ²)
+    • Multivariate (d > 1): H = ½ [ d log(2 π e) + log det Σ ]
+    """
+    # Handle scalar case (0-dimensional tensor)
+    if cov_matrix.dim() == 0:
+        variance = cov_matrix
+        if variance <= 0:
+            raise ValueError(f"Variance must be positive, got {variance}.")
+        return 0.5 * torch.log(2 * torch.pi * torch.e * variance)
+
+    # Assert that non-scalar tensors are 2-dimensional matrices
+    assert cov_matrix.dim() == 2, f"Expected 2D covariance matrix or scalar, got {cov_matrix.dim()}D tensor"
+
+    d = cov_matrix.shape[0]
+
+    # add jitter for numerical stability on the original device / dtype
+    cov_matrix_stable = cov_matrix + torch.eye(d, dtype=cov_matrix.dtype,
+                                               device=cov_matrix.device) * JITTER
+
+    sign, logdet = torch.linalg.slogdet(cov_matrix_stable)
+    if sign <= 0:
+        raise ValueError("Covariance matrix is not positive-definite.")
+
+    # Convert the constant to a tensor with the same device and dtype as the covariance matrix
+    log_constant = torch.tensor(2 * torch.pi * torch.e, dtype=cov_matrix.dtype, device=cov_matrix.device)
+    return 0.5 * (d * torch.log(log_constant) + logdet)
 
 
 def compute_predictive_variance_ws(features_train, test_feature, obs_noise, return_cholesky=False):

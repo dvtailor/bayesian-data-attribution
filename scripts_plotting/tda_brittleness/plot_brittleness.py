@@ -19,11 +19,11 @@ DATASET = 'bert_rte'  # Options: 'cifar10', 'fmnist', 'bert_rte'
 
 # Determine results file based on dataset
 if DATASET == 'cifar10':
-    RESULTS_FILE = project_root / "results_tda_main" / "run_cifar10_tda_cls.jsonl"
+    RESULTS_FILE = project_root / "results_tda" / "run_cifar10_tda_cls.jsonl"
 elif DATASET == 'fmnist':
-    RESULTS_FILE = project_root / "results_tda_main" / "run_fmnist_tda_cls.jsonl"
+    RESULTS_FILE = project_root / "results_tda" / "run_fmnist_tda_cls.jsonl"
 elif DATASET == 'bert_rte':
-    RESULTS_FILE = project_root / "results_tda_main" / "run_bert_rte_tda_cls.jsonl"
+    RESULTS_FILE = project_root / "results_tda" / "run_bert_rte_tda_cls.jsonl"
 else:
     raise ValueError(f"Unsupported dataset: {DATASET}. Supported datasets: 'cifar10', 'fmnist', 'bert_rte'")
 

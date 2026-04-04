@@ -15,12 +15,12 @@ import numpy as np
 from collections import defaultdict
 from pathlib import Path
 
-project_root = Path(__file__).parent.parent.parent
+project_root = Path(__file__).parent.parent
 
 DATASET = "cifar10"
 INPUT_FILE = project_root / "results_coreset" / f"coreset_{DATASET}.jsonl"
 
-OUTPUT_DIR = Path(__file__).parent.parent / "paper_ready" / "summaries"
+OUTPUT_DIR = Path(__file__).parent / "paper_ready" / "summaries"
 OUTPUT_FILE = OUTPUT_DIR / f"coreset_{DATASET}.json"
 
 METHOD_DISPLAY_NAMES = {

@@ -19,7 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 
 # Get project root (3 levels up from this script)
-project_root = Path(__file__).parent.parent.parent
+project_root = Path(__file__).parent.parent
 
 # Configuration
 DATASET = 'bert_rte'  # Options: 'cifar10', 'fmnist', 'bert_rte'
@@ -35,7 +35,7 @@ else:
     raise ValueError(f"Unsupported dataset: {DATASET}. Supported datasets: 'cifar10', 'fmnist', 'bert_rte'")
 
 # Output directory and file
-OUTPUT_DIR = Path(__file__).parent.parent / "paper_ready" / "summaries"
+OUTPUT_DIR = Path(__file__).parent / "paper_ready" / "summaries"
 OUTPUT_FILE = OUTPUT_DIR / f"tda_{DATASET}.json"
 
 # Configuration - same as the plotting script

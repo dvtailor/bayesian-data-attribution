@@ -1,54 +1,6 @@
-import math
 import torch
-from trak.modelout_functions import AbstractModelOutput, ImageClassificationModelOutput
+from trak.modelout_functions import ImageClassificationModelOutput
 from trak.score_computers import BasicScoreComputer
-
-class SumOfLogitsModelOutput(AbstractModelOutput):
-    """Sum-of-Logits pNTK model output for TRAK.
-    
-    Usage:
-        from trak.traker import TRAKer
-        task = SumOfLogitsModelOutput(loss_temperature=1.0)
-        traker = TRAKer(model=model, task=task, train_set_size=..., ...)
-    
-    Notes:
-        - get_output implements f(z;θ) = (1/√O) * ∑_i logits_i(z;θ)
-        - get_out_to_loss_grad matches ImageClassificationModelOutput: (1 - p_y)
-    """
-    def __init__(self, loss_temperature: float = 1.0):
-        super().__init__()
-        self.loss_temperature = loss_temperature
-        self.softmax = torch.nn.Softmax(dim=-1)
-
-    # Per-sample scalar output used for gradient computation.
-    # Signature matches TRAK's functional gradient path (vmap + functional_call).
-    @staticmethod
-    def get_output(
-        model: torch.nn.Module,
-        weights,
-        buffers,
-        image: torch.Tensor,
-        label: torch.Tensor,   # unused here; kept for signature compatibility
-    ) -> torch.Tensor:
-        # Stateless forward on a single example (TRAK vmaps this over the batch).
-        logits = torch.func.functional_call(model, (weights, buffers), image.unsqueeze(0))
-        # logits: [1, O]; compute (1/sqrt(O)) * sum_i logits_i
-        O = logits.shape[-1]
-        scale = 1.0 / math.sqrt(float(O))
-        # Return a scalar tensor (sum over batch axis of size 1).
-        return (scale * logits.sum(dim=-1)).sum()
-
-    # Output-to-loss gradient (Q-diagonal). Same as ImageClassificationModelOutput.
-    def get_out_to_loss_grad(self, model, weights, buffers, batch) -> torch.Tensor:
-        images, labels = batch                       # images: [B,...], labels: [B]
-        logits = torch.func.functional_call(model, (weights, buffers), images)
-        # Softmax with optional temperature (matches TRAK's reference impl).
-        ps = self.softmax(logits / self.loss_temperature)[
-            torch.arange(logits.size(0), device=logits.device), labels
-        ]
-        # Shape: [B, 1]
-        return (1 - ps).detach().unsqueeze(-1)
-
 
 class KthLogitModelOutput(ImageClassificationModelOutput):
     """

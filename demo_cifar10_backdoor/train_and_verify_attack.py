@@ -12,7 +12,7 @@ project_root = str(Path(__file__).parent.parent)
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from my_lib.badnets_cifar10 import create_cifar10_loaders_badnets, visualize_backdoor_examples
+from my_lib.badnets_cifar10 import create_cifar10_loaders_badnets
 from my_lib.train_utils import create_loaders, set_seed, train
 from my_lib.models import construct_rn9
 
@@ -31,8 +31,6 @@ backdoor_loaders, poisoned_train_indices = create_cifar10_loaders_badnets(
     augment=True,
     seed=seed,
 )
-
-# visualize_backdoor_examples(backdoor_loaders, poisoned_train_indices, n_train=12, n_test=12)
 
 model = construct_rn9()
 model = model.to(memory_format=torch.channels_last).to(device)

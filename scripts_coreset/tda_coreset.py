@@ -720,7 +720,7 @@ def export_results(result_dict):
         result_dict (dict): Dictionary containing all results to export
     """
     # Create results directory if it doesn't exist
-    results_dir = os.path.join(project_root, 'results_coreset')
+    results_dir = os.path.join(project_root, 'results')
     os.makedirs(results_dir, exist_ok=True)
     
     filename = 'coreset_cifar10.jsonl'

@@ -808,7 +808,7 @@ def export_results(result_dict, same_class_selection=False):
     Export results dictionary to JSONL file.
     """
     # Create results directory if it doesn't exist
-    results_dir = os.path.join(project_root, 'results_tda')
+    results_dir = os.path.join(project_root, 'results')
     os.makedirs(results_dir, exist_ok=True)
     
     # Determine filename based on same_class_selection flag

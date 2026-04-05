@@ -30,7 +30,7 @@ TDA_METHOD="$1"
 # Get absolute paths based on script location
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-RESULTS_DIR="${PROJECT_ROOT}/results_backdoor_main"
+RESULTS_DIR="${PROJECT_ROOT}/results"
 RESULTS_FILE="${RESULTS_DIR}/backdoor_cifar10.jsonl"
 
 # Check if results file exists

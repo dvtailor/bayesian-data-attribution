@@ -2,7 +2,7 @@
 """
 Extract a compact summary from the raw coreset JSONL results.
 
-Reads results_coreset/coreset_cifar10.jsonl and saves:
+Reads results/coreset_cifar10.jsonl and saves:
   scripts_plotting/paper_ready/summaries/coreset_cifar10.json
 
 The summary stores mean test-accuracy and SE (over seeds) for every
@@ -18,7 +18,7 @@ from pathlib import Path
 project_root = Path(__file__).parent.parent
 
 DATASET = "cifar10"
-INPUT_FILE = project_root / "results_coreset" / f"coreset_{DATASET}.jsonl"
+INPUT_FILE = project_root / "results" / f"coreset_{DATASET}.jsonl"
 
 OUTPUT_DIR = Path(__file__).parent / "paper_ready" / "summaries"
 OUTPUT_FILE = OUTPUT_DIR / f"coreset_{DATASET}.json"

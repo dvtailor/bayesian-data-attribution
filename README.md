@@ -35,7 +35,7 @@ pip install transformers evaluate datasets
 
 ## Reproducing paper figures and tables
 
-Pre-computed results are included in the `results_tda/`, `results_coreset/`, and `results_backdoor/` directories, so paper figures and tables can be reproduced without re-running experiments.
+Pre-computed results are included in the `results/` directory, so paper figures and tables can be reproduced without re-running experiments.
 
 | Paper | Script | Notes |
 |---|---|---|
@@ -61,7 +61,7 @@ All bash wrappers accept a 1-based `task_id` that indexes into the cross-product
 
 ### TDA brittleness — CIFAR-10 / Fashion-MNIST
 
-Produces `results_tda/run_cifar10_tda_cls.jsonl` and `results_tda/run_fmnist_tda_cls.jsonl`.
+Produces `results/run_cifar10_tda_cls.jsonl` and `results/run_fmnist_tda_cls.jsonl`.
 
 ```bash
 # Single run (e.g. method=infogain, task 1 of 500, on Fashion-MNIST)
@@ -79,7 +79,7 @@ Available methods: `random`, `trak`, `trak_noq`, `infogain`, `infogain_approx`, 
 
 ### TDA brittleness — BERT
 
-Produces `results_tda/run_bert_rte_tda_cls.jsonl`.
+Produces `results/run_bert_rte_tda_cls.jsonl`.
 
 ```bash
 # Single run
@@ -91,7 +91,7 @@ qsub scripts_tda/tda_brittleness_bert.sge.sh infogain
 
 ### Coreset selection — CIFAR-10
 
-Produces `results_coreset/coreset_cifar10.jsonl`.
+Produces `results/coreset_cifar10.jsonl`.
 
 ```bash
 # Single run (task_id maps directly to a seed, 1–5)
@@ -106,7 +106,7 @@ qsub scripts_coreset/tda_coreset.sge.sh infogain
 
 ### Backdoor detection — CIFAR-10
 
-Produces `results_backdoor/backdoor_cifar10.jsonl`.
+Produces `results/backdoor_cifar10.jsonl`.
 
 ```bash
 # Single run

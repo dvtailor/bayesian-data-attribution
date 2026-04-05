@@ -705,7 +705,7 @@ def export_results(dataset, result_dict, same_class_selection=False):
         same_class_selection (bool): Flag to determine output filename
     """
     # Create results directory if it doesn't exist
-    results_dir = os.path.join(project_root, 'results_tda')
+    results_dir = os.path.join(project_root, 'results')
     os.makedirs(results_dir, exist_ok=True)
     
     # Determine filename based on same_class_selection flag and dataset

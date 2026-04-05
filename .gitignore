@@ -203,11 +203,4 @@ __marimo__/
 
 # My additions
 *.DS_Store
-results/
 data/
-out/
-checkpoints/
-archive/
-*.png
-*.pth
-*.pdf

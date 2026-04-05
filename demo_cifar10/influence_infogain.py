@@ -39,7 +39,7 @@ device = 'cuda' if torch.cuda.is_available() else 'cpu'
 embedding_dim = 4096 # TRAK uses 20480 for CIFAR-10 (uses rademacher projections by default)
 subset_size = 10  # Number of attributed train examples to show
 seed = 0
-override_results = False # If True, recompute all intermediate results; if False, use existing results # TODO
+override_results = True # If True, recompute all intermediate results; if False, use existing results # TODO
 ntk_parameterization = True
 # obs_noise = 1e-2 if ntk_parameterization else 1e-1
 # obs_noise = 1e-6  # Starting observation noise; will auto-retry with 10x increases if Cholesky errors occur
@@ -140,7 +140,10 @@ features_train_all = {}
 features_test_all = {}
 for k in range(n_classes):
     # Set up temporary directory for TRAK intermediate files
-    save_dir = f'/dev/shm/{"info_gain_ntk_results" if ntk_parameterization else "info_gain_results"}/logit_{k}' # NB: later when running repeats, need to ensure doesn't clash
+    save_dir = os.path.join(project_root, 'tmp',
+        'info_gain_ntk_results' if ntk_parameterization else 'info_gain_results',
+        f'logit_{k}'
+    )
 
     # Handle directory setup based on override_results flag
     if override_results:

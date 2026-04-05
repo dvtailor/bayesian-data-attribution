@@ -45,7 +45,7 @@ from my_lib.tracin import compute_tracin_final_scores_with_margin
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Global configuration
-EMBEDDING_DIM = 4096 #8192  # Projection dimension used consistently across TRAK and other methods
+EMBEDDING_DIM = 4096  # Projection dimension used consistently across TRAK and other methods
 NTK_PARAMETERIZATION = True  # Enable NTK parameterization
 
 
@@ -825,7 +825,7 @@ def main(dataset, seed, tda_method, idx_query, proj_max_batch_size, temp_save_di
     
     # Filter test examples with logit margin exceeding threshold
     # NB: Purpose of this is to avoid margin examples but this is deviating from original setup
-    margin_threshold = 0. #2.0
+    margin_threshold = 0.
     high_margin_mask = all_margins > margin_threshold
     high_margin_indices = np.where(high_margin_mask)[0]
     
@@ -842,13 +842,6 @@ def main(dataset, seed, tda_method, idx_query, proj_max_batch_size, temp_save_di
     idx_test = high_margin_indices[idx_query]
     selected_margin = all_margins[idx_test]
     selected_class = all_labels[idx_test]
-    
-    # # NEW: Select the test example with smallest margin among filtered examples
-    # high_margin_margins = all_margins[high_margin_indices]
-    # min_margin_idx = np.argmin(high_margin_margins)
-    # idx_test = high_margin_indices[min_margin_idx]
-    # selected_margin = all_margins[idx_test]
-    # selected_class = all_labels[idx_test]
     
     # Class names for different datasets
     if dataset == "cifar10":

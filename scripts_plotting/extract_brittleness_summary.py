@@ -64,9 +64,9 @@ METHODS_WITH_OBS_NOISE = {
         "infogain_approx": 1e2
     },
     "bert_rte": {
-        "infoloss": 1e2, #1.0,
-        "infogain": 1e3, #1e-4,
-        "infogain_approx": 1e3, #1e-4
+        "infoloss": 1e2,
+        "infogain": 1e3,
+        "infogain_approx": 1e3
     }
 }
 
@@ -74,7 +74,7 @@ METHODS_WITH_OBS_NOISE = {
 # Different datasets may require different proj_dim settings
 METHODS_WITH_PROJ_DIM = {
     "bert_rte": {
-        "trak": 20480, #2048,
+        "trak": 20480,
         "infoloss": 20480,
         "infogain": 20480,
         "infogain_approx": 20480

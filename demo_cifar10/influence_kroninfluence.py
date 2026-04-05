@@ -238,15 +238,13 @@ ds_train = torchvision.datasets.CIFAR10(root=os.path.join(project_root, 'data'),
 ds_val = torchvision.datasets.CIFAR10(root=os.path.join(project_root, 'data'), download=True, train=False)
 
 
-def plot_top_scoring_images(scores_matrix, target_test_indices, descending=True, title_prefix="Top"):
+def plot_top_scoring_images(scores_matrix, target_test_indices):
     """
-    Create a plot showing top scoring training images from the train set for given target images.
+    Create a plot showing top positively influential training images for given target images.
     
     Args:
         scores_matrix: Score matrix with shape [len(target_test_indices), num_train]
         target_test_indices: List of target image indices corresponding to rows in scores_matrix
-        descending: If True, show highest scores (positive influence); if False, show lowest (negative influence)
-        title_prefix: Prefix for the plot title (e.g., "Top Positive" or "Top Negative")
     """
     fig, axs = plt.subplots(nrows=len(target_test_indices), ncols=7, figsize=(15, 9))
     
@@ -260,13 +258,8 @@ def plot_top_scoring_images(scores_matrix, target_test_indices, descending=True,
         # Empty column
         axs[row_idx, 1].axis('off')
         
-        # Get top/bottom 5 scoring training images for this target
-        if descending:
-            # Most positive influences (highest scores)
-            top_scorers = scores_matrix[row_idx, :].argsort()[-5:][::-1]
-        else:
-            # Most negative influences (lowest scores)  
-            top_scorers = scores_matrix[row_idx, :].argsort()[:5]
+        # Most positive influences (highest scores)
+        top_scorers = scores_matrix[row_idx, :].argsort()[-5:][::-1]
             
         for ii, train_im_ind in enumerate(top_scorers):
             axs[row_idx, ii + 2].imshow(ds_train[train_im_ind][0])
@@ -275,25 +268,19 @@ def plot_top_scoring_images(scores_matrix, target_test_indices, descending=True,
             score_val = scores_matrix[row_idx, train_im_ind]
             axs[row_idx, ii + 2].set_title(f'{train_label}\n({score_val:.2e})', fontsize=8)
     
-    direction = "Positive" if descending else "Negative"
-    fig.suptitle(f'{title_prefix} {direction} Influences', fontsize=14)
+    fig.suptitle('Top Positive Influences', fontsize=14)
     return fig
 
 
 plots_dir = os.path.join(Path(__file__).parent, 'plots_kroninfluence')
 os.makedirs(plots_dir, exist_ok=True)
 
-# Generate plots using the helper function
+# Generate plot for positive influences
 print("Generating plot for positive Kroninfluence scores...")
-fig_pos = plot_top_scoring_images(scores, target_indices, descending=True, title_prefix="Top")
+fig_pos = plot_top_scoring_images(scores, target_indices)
 fig_pos.savefig(os.path.join(plots_dir, 'kroninfluence_positive_influences.png'))
 plt.close(fig_pos)
 
-print("Generating plot for negative Kroninfluence scores...")
-fig_neg = plot_top_scoring_images(scores, target_indices, descending=False, title_prefix="Top")
-fig_neg.savefig(os.path.join(plots_dir, 'kroninfluence_negative_influences.png'))
-plt.close(fig_neg)
-
-print(f"Plots saved to {plots_dir}")
+print(f"Plot saved to {plots_dir}")
 print(f"Target indices analyzed: {target_indices}")
 print(f"Score matrix shape: {scores.shape}")  # Should be (len(target_indices), len(train_dataset))
